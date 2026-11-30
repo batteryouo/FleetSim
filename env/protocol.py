@@ -1,11 +1,11 @@
-"""World protocol version 2 encoding and reply types; see docs/protocol.md."""
+"""World protocol version 3 encoding and reply types; see docs/protocol.md."""
 from dataclasses import dataclass
 import math
 
 import msgpack
 import numpy as np
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 MAX_SEED = 2 ** 63 - 1
 
 class ProtocolError(RuntimeError):
@@ -38,6 +38,13 @@ class RobotObservation:
   scan: Scan
 
 @dataclass(frozen=True)
+class PedestrianObservation:
+  """Optional ground-truth body pose, Cartesian velocity, and two leg centres."""
+  pose: tuple
+  velocity: tuple
+  legs: tuple
+
+@dataclass(frozen=True)
 class Observation:
   """World state after a reset or step; `time` is `step` control periods in seconds.
 
@@ -49,6 +56,7 @@ class Observation:
   time: float
   robots: dict
   events: list
+  pedestrians: dict | None = None
 
 def encode(message: dict) -> bytes:
   return msgpack.packb(message, use_bin_type=True)
@@ -81,4 +89,8 @@ def observation(reply: dict) -> Observation:
       tuple(data["pose"]), tuple(data["velocity"]), data["terminated"],
       Scan(scan["angle_min"], scan["angle_max"], scan["angle_increment"],
            scan["range_min"], scan["range_max"], ranges))
-  return Observation(reply["seed"], reply["step"], reply["time"], robots, reply["events"])
+  pedestrians = None
+  if "pedestrians" in reply:
+    pedestrians = {key: PedestrianObservation(tuple(data["pose"]), tuple(data["velocity"]),
+                    tuple(tuple(leg) for leg in data["legs"])) for key, data in reply["pedestrians"].items()}
+  return Observation(reply["seed"], reply["step"], reply["time"], robots, reply["events"], pedestrians)

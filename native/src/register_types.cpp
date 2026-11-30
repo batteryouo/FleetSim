@@ -1,6 +1,7 @@
 #include "godot_collision.hpp"
 #include "godot_kinematics.hpp"
 #include "godot_lidar.hpp"
+#include "godot_pedestrians.hpp"
 #include <gdextension_interface.h>
 #include <godot_cpp/godot.hpp>
 
@@ -10,6 +11,7 @@ void initialize(godot::ModuleInitializationLevel level) {
     godot::ClassDB::register_class<cadence::CadenceKinematics>();
     godot::ClassDB::register_class<cadence::CadenceLidar>();
     godot::ClassDB::register_class<cadence::CadenceCollision>();
+    godot::ClassDB::register_class<cadence::CadencePedestrians>();
   }
 }
 void uninitialize(godot::ModuleInitializationLevel) {}

@@ -28,6 +28,15 @@ C++17 without Godot types: conservative advancement along each robot's arc from
 other robots' discs. `godot_collision.cpp` registers `CadenceCollision`, which
 `sim/world/collision.gd` loads; the contract is in `docs/protocol.md`.
 
+`native/src/pedestrians.cpp` implements portable C++17 World-owned pedestrians:
+per-ID counter-based randomness, deterministic inflated-grid routing, fixed-order
+ORCA-style local velocity constraints, and swept body-separation guards.
+`godot_pedestrians.cpp` registers `CadencePedestrians`; `sim/world/pedestrians.gd`
+is the thin wrapper. Episode forks share only immutable navigation data and copy
+all mutable agent state. The collision kernel also evaluates the continuous gait
+paths from this core; lidar receives explicit leg-center snapshots. The extension
+build includes these sources automatically through CMake.
+
 All classes share the existing `cadence_kinematics` library name and descriptor,
 so build commands and deployment paths stay unchanged.
 

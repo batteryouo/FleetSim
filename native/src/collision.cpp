@@ -1,5 +1,6 @@
 #include "collision.hpp"
 #include "kinematics.hpp"
+#include "pedestrians.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -102,6 +103,15 @@ struct Mover {
         + (std::abs(first.v * first.w) + std::abs(second.v * second.w)) * (dt - t)
         + (std::abs(first.w) + std::abs(second.w)) * offset;
       return Gap{distance, speed};
+    });
+  }
+  double first_leg(std::size_t robot, const LegMotion &leg, double t0, double dt) {
+    const double speed = motions[robot].speed + leg_speed_bound(leg, dt);
+    return advance(t0, dt, [&](double t) {
+      double x, y, yaw;
+      center(robot, t, x, y, yaw);
+      const Point point = leg_position(leg, t, dt);
+      return Gap{std::hypot(x - point.x, y - point.y) - disc.radius - LEG_RADIUS, speed};
     });
   }
 };
@@ -210,7 +220,8 @@ std::vector<Contact> contacts_at(const StaticGeometry &geometry, const Disc &dis
 
 std::vector<Contact> sweep(const StaticGeometry &geometry, const Disc &disc, const double *states,
   const double *end_states, const double *velocities, std::uint8_t *active, std::size_t count,
-  double dt, double *next_states, double *next_velocities, std::size_t *evaluations) {
+  double dt, double *next_states, double *next_velocities, std::size_t *evaluations,
+  const std::vector<LegMotion> &legs) {
   Mover mover{geometry, disc, {}, {}, 0};
   const double offset = std::hypot(disc.center_x, disc.center_y);
   for (std::size_t robot = 0; robot < count; ++robot) {
@@ -232,7 +243,13 @@ std::vector<Contact> sweep(const StaticGeometry &geometry, const Disc &disc, con
       }
       if (time == best && time < INF) {
         contact.time = time;
-        found.push_back(contact);
+        const bool duplicate = std::any_of(found.begin(), found.end(), [&](const Contact &previous) {
+          return previous.robot == contact.robot && previous.with_robot == contact.with_robot
+            && previous.with_pedestrian == contact.with_pedestrian && previous.other == contact.other;
+        });
+        if (!duplicate) {
+          found.push_back(contact);
+        }
       }
     };
     for (std::size_t robot = 0; robot < count; ++robot) {
@@ -254,6 +271,14 @@ std::vector<Contact> sweep(const StaticGeometry &geometry, const Disc &disc, con
         if (active[b]) {
           consider(time, {b, true, a, 0});
         }
+      }
+    }
+    for (std::size_t robot = 0; robot < count; ++robot) {
+      if (!active[robot]) {
+        continue;
+      }
+      for (const LegMotion &leg : legs) {
+        consider(mover.first_leg(robot, leg, t0, dt), {robot, false, leg.pedestrian, 0, true});
       }
     }
     if (best == INF) {

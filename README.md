@@ -161,7 +161,32 @@ and identical replays of episodes with collisions:
 python -m unittest discover -s tests -p test_milestone5.py -v
 ```
 
-See [World protocol v2](docs/protocol.md) for messages, collisions, errors, and a
+Milestone 6 adds deterministic World-owned pedestrians. Headless tests cover
+same-seed raw reply identity across processes, long wall/body-clear rollouts,
+goal pauses, two-leg lidar ranges, continuous gait reversal, high-speed robot
+contact, configurable avoidance and frozen-robot recovery, optional ground truth,
+and rejected requests that preserve episode/RNG state:
+
+```powershell
+python -m unittest discover -s tests -p test_milestone6.py -v
+python -m tools.benchmark_m6
+```
+
+The M6 benchmark measures typed Python step round trips with 20 pedestrians,
+3 active stationary robots, 400 beams each, and ten 0.01 s physics steps.
+Pedestrian observations are enabled to record mean speed and fraction moving.
+Each repeat runs 3000 measured steps after warmup by default. It requires mean
+crowd speed above 0.3 m/s and fraction moving above 0.5 over the repeat, and
+rejects any 10 s window with mean speed at or below 0.05 m/s or fraction moving
+at or below 0.1. A frozen crowd cannot produce a passing timing result. The
+seed 1/2 regression additionally requires speed above 0.3 m/s and a moving
+majority of definitely non-paused agents in every sliding 10 s window.
+It adds a wide spawn zone to an in-memory synthetic-ward copy because the
+default goals and small spawn zone cannot fit 20 bodies. It writes raw samples
+under `tmp/benchmarks/`; this headless executable measurement is separate from
+the exported-release M3 throughput qualification.
+
+See [World protocol v3](docs/protocol.md) for messages, collisions, errors, and a
 Python example.
 
 To run only the headless ray check against the generated map:

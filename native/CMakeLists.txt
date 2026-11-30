@@ -20,6 +20,8 @@ add_library(cadence_kinematics SHARED
   src/godot_lidar.cpp
   src/collision.cpp
   src/godot_collision.cpp
+  src/pedestrians.cpp
+  src/godot_pedestrians.cpp
   src/register_types.cpp
 )
 target_link_libraries(cadence_kinematics PRIVATE godot::cpp)

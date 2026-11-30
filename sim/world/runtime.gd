@@ -1,21 +1,24 @@
 extends RefCounted
-## Lockstep World behind protocol version 2; see docs/protocol.md.
+## Lockstep World behind protocol version 3; see docs/protocol.md.
 ##
 ## `handle(request)` takes one decoded request dictionary and returns the reply dictionary. It
-## owns no transport, clock or randomness. A rejected request returns an error reply and leaves
+## owns no transport or clock. A rejected request returns an error reply and leaves
 ## the configuration and episode state unchanged. `closed` becomes true after a close request.
 ## A robot that collides is terminated and stays at its contact pose as an obstacle.
 
-const PROTOCOL_VERSION := 2
+const PROTOCOL_VERSION := 3
 const Collision = preload("res://world/collision.gd")
 const Kinematics = preload("res://robots/kinematics.gd")
 const Lidar = preload("res://sensors/lidar_kernel.gd")
+const Pedestrians = preload("res://world/pedestrians.gd")
 const MAP_VERSION := 1
 const ROBOT_VERSION := 1
 var closed := false
 var _id_pattern := RegEx.create_from_string("^[A-Za-z][A-Za-z0-9_]*$")
 var _lidar: RefCounted
 var _collision: RefCounted
+var _pedestrians: RefCounted
+var _observe_pedestrians := false
 var _spec := {}
 var _ids: Array[String] = []
 var _physics_dt := 0.0
@@ -55,12 +58,13 @@ func close() -> void:
     _lidar.close()
     _lidar = null
   _collision = null
+  _pedestrians = null
   _spec = {}
   _ids.clear()
   _seed = -1
 
 func _configure(request: Dictionary) -> Dictionary:
-  var problem := _fields(request, ["map", "robot_specs", "robots", "physics_dt", "physics_steps_per_control"])
+  var problem := _fields(request, ["map", "robot_specs", "robots", "physics_dt", "physics_steps_per_control"], ["pedestrians"])
   if not problem.is_empty():
     return _error("invalid_argument", problem)
   var map = request["map"]
@@ -68,6 +72,9 @@ func _configure(request: Dictionary) -> Dictionary:
   var robots = request["robots"]
   var dt = request["physics_dt"]
   var substeps = request["physics_steps_per_control"]
+  var pedestrian_options = request.get("pedestrians", {"count": 0})
+  if not pedestrian_options is Dictionary:
+    return _error("invalid_argument", "pedestrians must be a map")
   if not map is Dictionary or map.get("version") != MAP_VERSION or map.get("frame") != "rep103":
     return _error("invalid_argument", "map must be a compiled version %d REP-103 map" % MAP_VERSION)
   if not specs is Dictionary or specs.is_empty():
@@ -105,10 +112,16 @@ func _configure(request: Dictionary) -> Dictionary:
   if collision.configure(map, spec) != OK:
     lidar.close()
     return _error("invalid_argument", "Collision checking rejected the map or robot spec")
+  var pedestrians := Pedestrians.new()
+  if pedestrians.configure(map, spec, pedestrian_options) != OK:
+    lidar.close()
+    return _error("invalid_argument", pedestrians.error())
   await (Engine.get_main_loop() as SceneTree).physics_frame
   close()
   _lidar = lidar
   _collision = collision
+  _pedestrians = pedestrians
+  _observe_pedestrians = pedestrian_options.get("observe", false)
   _spec = spec
   _ids = ids
   _physics_dt = float(dt)
@@ -137,7 +150,10 @@ func _reset(request: Dictionary) -> Dictionary:
     return _error("invalid_argument", "poses: %s starts in contact with %s" % [_ids[contact["robot"]], _other(contact)])
   var velocities := PackedFloat64Array()
   velocities.resize(2 * _ids.size())
-  return _commit("reset", request["seed"], 0, states, velocities, _all_active(), _all_active(), [])
+  var pedestrians: RefCounted = _pedestrians.fork()
+  if not pedestrians.reset(request["seed"], states):
+    return _error("invalid_argument", pedestrians.error())
+  return _commit("reset", request["seed"], 0, states, velocities, _all_active(), _all_active(), [], pedestrians)
 
 func _step_world(request: Dictionary) -> Dictionary:
   var problem := _fields(request, ["step", "actions"])
@@ -156,11 +172,13 @@ func _step_world(request: Dictionary) -> Dictionary:
   var velocities := _velocities
   var active := _active
   var events := []
+  var pedestrians: RefCounted = _pedestrians.fork()
   for substep in range(_substeps):
+    var legs: PackedFloat64Array = pedestrians.advance(states, active, _physics_dt)
     var motion := Kinematics.advance(states, velocities, commands, _physics_dt, _spec)
     if motion.is_empty():
       return _error("internal", "Kinematics rejected the step")
-    var result: Dictionary = _collision.sweep(states, motion["states"], motion["velocities"], active, _physics_dt)
+    var result: Dictionary = _collision.sweep(states, motion["states"], motion["velocities"], active, _physics_dt, legs)
     if result.is_empty():
       return _error("internal", "Collision checking rejected the step")
     states = result["states"]
@@ -169,13 +187,15 @@ func _step_world(request: Dictionary) -> Dictionary:
     for contact in result["contacts"]:
       events.append({"type": "collision", "robot": _ids[contact["robot"]], "with": contact["with"],
         "other": _other(contact), "time": _step * _control_period() + substep * _physics_dt + contact["time"]})
-  return _commit("step", _seed, _step + 1, states, velocities, _active, active, events)
+  return _commit("step", _seed, _step + 1, states, velocities, _active, active, events, pedestrians)
 
 ## Scans the candidate state and adopts it only when the observation is complete. `reported`
 ## marks the robots that were active when the request began; only they appear in the reply.
 func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Array,
-    velocities: PackedFloat64Array, reported: PackedByteArray, active: PackedByteArray, events: Array) -> Dictionary:
-  var scans: Array[Dictionary] = _lidar.scan_batch({"ids": _ids, "poses": states, "robot_spec": _spec})
+    velocities: PackedFloat64Array, reported: PackedByteArray, active: PackedByteArray, events: Array,
+    pedestrians: RefCounted) -> Dictionary:
+  var scans: Array[Dictionary] = _lidar.scan_batch({"ids": _ids, "poses": states, "robot_spec": _spec,
+    "pedestrian_legs": pedestrians.legs()})
   if scans.size() != _ids.size():
     return _error("internal", "Lidar did not return one scan per robot")
   _seed = episode_seed
@@ -183,6 +203,7 @@ func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Ar
   _states = states
   _velocities = velocities
   _active = active
+  _pedestrians = pedestrians
   var robots := {}
   for index in range(_ids.size()):
     if not reported[index]:
@@ -202,6 +223,8 @@ func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Ar
   reply["time"] = _step * _control_period()
   reply["robots"] = robots
   reply["events"] = events
+  if _observe_pedestrians:
+    reply["pedestrians"] = pedestrians.observation()
   return reply
 
 ## Returns a float64 buffer in configured robot order, or an error message. Values are required
@@ -240,8 +263,8 @@ func _other(contact: Dictionary) -> String:
     return _ids[contact["other"]]
   return contact["other"]
 
-func _fields(request: Dictionary, required: Array) -> String:
-  var allowed := required + ["protocol", "type"]
+func _fields(request: Dictionary, required: Array, optional: Array = []) -> String:
+  var allowed := required + optional + ["protocol", "type"]
   for key in request:
     if not key in allowed:
       return "Unknown field: %s" % [key]

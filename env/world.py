@@ -116,15 +116,19 @@ class World:
     """Robots that have not terminated in the current episode, in configured order."""
     return list(self._active)
   def configure(self, map_data: dict, robot_spec: dict, robot_ids, physics_dt: float = 0.01,
-                physics_steps_per_control: int = 10) -> dict:
-    """Configures the World; the defaults give a 10 Hz control period of ten 0.01 s steps."""
+                physics_steps_per_control: int = 10, pedestrians: dict | None = None) -> dict:
+    """Configures the World, optionally enabling World-owned pedestrians.
+
+    The defaults give a 10 Hz control period of ten 0.01 s physics steps.
+    """
     steps = physics_steps_per_control
     if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
       raise ValueError("physics_steps_per_control must be a positive integer")
     robots = [{"id": robot_id, "spec": robot_spec["id"]} for robot_id in robot_ids]
+    options = {} if pedestrians is None else {"pedestrians": pedestrians}
     reply = self.request(protocol.request(
       "configure", map=map_data, robot_specs={robot_spec["id"]: robot_spec}, robots=robots,
-      physics_dt=float(physics_dt), physics_steps_per_control=steps))
+      physics_dt=float(physics_dt), physics_steps_per_control=steps, **options))
     return reply
   def reset(self, seed: int, poses: dict) -> protocol.Observation:
     """Starts an episode with zero velocities; `poses` maps every robot id to (x, y, yaw)."""

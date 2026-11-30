@@ -1,4 +1,5 @@
 #include "godot_collision.hpp"
+#include "pedestrians.hpp"
 #include <cmath>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -36,7 +37,8 @@ bool finite(const PackedFloat64Array &values) {
 void CadenceCollision::_bind_methods() {
   ClassDB::bind_method(D_METHOD("configure", "map", "robot"), &CadenceCollision::configure);
   ClassDB::bind_method(D_METHOD("contacts", "states"), &CadenceCollision::contacts);
-  ClassDB::bind_method(D_METHOD("sweep", "states", "end_states", "velocities", "active", "dt"), &CadenceCollision::sweep);
+  ClassDB::bind_method(D_METHOD("sweep", "states", "end_states", "velocities", "active", "dt", "legs"),
+    &CadenceCollision::sweep, DEFVAL(PackedFloat64Array()));
 }
 int CadenceCollision::configure(const Dictionary &map, const Dictionary &robot) {
   configured_ = false;
@@ -85,6 +87,7 @@ int CadenceCollision::configure(const Dictionary &map, const Dictionary &robot) 
   }
   geometry_ = StaticGeometry(std::move(boxes));
   disc_ = disc;
+  hits_legs_ = body_lo <= LEG_HEIGHT && body_hi >= 0;
   ids_ = ids;
   configured_ = true;
   return OK;
@@ -94,8 +97,9 @@ Array CadenceCollision::contacts_to_array(const std::vector<Contact> &contacts) 
   for (const Contact &contact : contacts) {
     Dictionary item;
     item["robot"] = static_cast<int64_t>(contact.robot);
-    item["with"] = contact.with_robot ? "robot" : "map";
-    item["other"] = contact.with_robot ? Variant(static_cast<int64_t>(contact.other)) : Variant(ids_[static_cast<int64_t>(contact.other)]);
+    item["with"] = contact.with_pedestrian ? "pedestrian" : (contact.with_robot ? "robot" : "map");
+    item["other"] = contact.with_pedestrian ? Variant("pedestrian_" + String::num_uint64(contact.other))
+      : (contact.with_robot ? Variant(static_cast<int64_t>(contact.other)) : Variant(ids_[static_cast<int64_t>(contact.other)]));
     item["time"] = contact.time;
     result.push_back(item);
   }
@@ -109,11 +113,11 @@ Array CadenceCollision::contacts(const PackedFloat64Array &states) {
   return contacts_to_array(contacts_at(geometry_, disc_, states.ptr(), static_cast<std::size_t>(states.size() / 3)));
 }
 Dictionary CadenceCollision::sweep(const PackedFloat64Array &states, const PackedFloat64Array &end_states,
-  const PackedFloat64Array &velocities, const PackedByteArray &active, double dt) {
+  const PackedFloat64Array &velocities, const PackedByteArray &active, double dt, const PackedFloat64Array &legs) {
   const int64_t count = states.size() / 3;
   if (!configured_ || states.size() % 3 != 0 || end_states.size() != states.size()
       || velocities.size() != count * 2 || active.size() != count || !std::isfinite(dt) || dt <= 0
-      || !finite(states) || !finite(end_states) || !finite(velocities)) {
+      || !finite(states) || !finite(end_states) || !finite(velocities) || !finite(legs) || legs.size() % 12 != 0) {
     UtilityFunctions::push_error("Collision sweep requires matching finite buffers and a positive dt");
     return {};
   }
@@ -122,9 +126,21 @@ Dictionary CadenceCollision::sweep(const PackedFloat64Array &states, const Packe
   next_states.resize(states.size());
   next_velocities.resize(velocities.size());
   std::size_t evaluations = 0;
+  std::vector<LegMotion> motions;
+  for (int64_t i = 0; i < legs.size(); i += 12) {
+    if ((legs[i + 10] != -1 && legs[i + 10] != 1) || legs[i + 11] < 0 || legs[i + 11] > 10000
+        || legs[i + 11] != std::floor(legs[i + 11]) || legs[i + 4] < 0 || legs[i + 4] > 0.15
+        || legs[i + 9] < 0 || legs[i + 9] > 0.15) {
+      return {};
+    }
+    if (hits_legs_) {
+      motions.push_back({legs[i], legs[i + 1], legs[i + 2], legs[i + 3], legs[i + 4], legs[i + 5],
+        legs[i + 6], legs[i + 7], legs[i + 8], legs[i + 9], static_cast<int>(legs[i + 10]), static_cast<std::size_t>(legs[i + 11])});
+    }
+  }
   const std::vector<Contact> found = cadence::sweep(geometry_, disc_, states.ptr(), end_states.ptr(),
     velocities.ptr(), next_active.ptrw(), static_cast<std::size_t>(count), dt, next_states.ptrw(),
-    next_velocities.ptrw(), &evaluations);
+    next_velocities.ptrw(), &evaluations, motions);
   Dictionary result;
   result["states"] = next_states;
   result["velocities"] = next_velocities;

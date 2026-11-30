@@ -14,12 +14,20 @@ struct Box {
 struct Disc {
   double radius, center_x, center_y;
 };
-// `other` is a box index when `with_robot` is false, and a robot index otherwise.
+// `other` indexes the pedestrian, robot, or map box selected by the contact flags.
 struct Contact {
   std::size_t robot;
   bool with_robot;
   std::size_t other;
   double time;
+  bool with_pedestrian = false;
+};
+// Centre/yaw/phase/amplitude interpolate across a physics substep; side is -1 or +1.
+struct LegMotion {
+  double x0, y0, yaw0, phase0, amplitude0;
+  double x1, y1, yaw1, phase1, amplitude1;
+  int side;
+  std::size_t pedestrian;
 };
 
 // Planar static geometry with a uniform-grid broadphase. Distances are from a point to the
@@ -56,5 +64,6 @@ std::vector<Contact> contacts_at(const StaticGeometry &geometry, const Disc &dis
 // when given, receives the number of separation evaluations, a measure of the search cost.
 std::vector<Contact> sweep(const StaticGeometry &geometry, const Disc &disc, const double *states,
   const double *end_states, const double *velocities, std::uint8_t *active, std::size_t count,
-  double dt, double *next_states, double *next_velocities, std::size_t *evaluations = nullptr);
+  double dt, double *next_states, double *next_velocities, std::size_t *evaluations = nullptr,
+  const std::vector<LegMotion> &legs = {});
 }

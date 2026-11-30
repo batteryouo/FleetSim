@@ -118,7 +118,7 @@ This language migration is separate from the stage 2 analytic lidar option.
 ## Pedestrians and Dynamic Obstacles
 
 - Pedestrians and movable obstacles (carts, beds) are World-owned entities.
-- Pedestrian motion uses Godot navigation with simple scripted behaviors (walk to a destination, pause, avoid robots).
+- Pedestrian motion uses a portable deterministic C++17 planner and ORCA-style local avoidance under World lockstep (walk to a destination, pause, optionally avoid active robots). Godot NavigationServer and its RVO workers are not used.
 - Their behavior is seeded and therefore reproducible.
 
 ## Python Interface
@@ -234,8 +234,13 @@ protocol version 2. Each physics step follows every robot's actual arc against
 body-height map geometry and other robots, so thin walls and high-speed head-on
 approaches cannot be skipped. A colliding robot is terminated and stays as an
 obstacle; collision events and per-robot `terminated` flags are reported.
-Stage 2, noise, pedestrians, and multi-node operation remain outside this
-implementation.
+Milestone 6 adds seeded World-owned pedestrians in portable C++17 and protocol
+version 3. A deterministic inflated grid planner, ORCA-style local avoidance,
+and swept body guards drive walking, goal pauses, and configurable robot
+avoidance. Two animated leg discs participate in continuous robot collision
+and snapshot-based lidar. Same-seed pedestrian replies replay bit-identically
+across processes; optional ground truth is disabled by default.
+Stage 2, noise, and multi-node operation remain outside this implementation.
 
 ## Decisions
 
@@ -243,6 +248,10 @@ implementation.
 - Transport and serialization: ZeroMQ and MessagePack, kept separate from the World logic (`docs/protocol.md`).
 - Control rate: 10 Hz by default, with one lidar scan per control step and a separately configured physics step.
 - Collision scope: a collision terminates only the robots involved. A terminated robot stays at its contact pose as an obstacle for the rest of the episode.
+- Pedestrian shape: two leg discs of radius 0.06 m, lateral offsets +/-0.10 m, and height [0, 0.85] m represent sensing and robot contact. Distance advances a 1.3 m gait cycle; navigation alone uses a separate 0.25 m body radius.
+- Pedestrian avoidance: active robot avoidance is configurable and off by default; walls, other pedestrians, and frozen robots are always avoided.
+- Robot-pedestrian contact: only the robot terminates and freezes; the pedestrian continues walking. Events use `with: "pedestrian"` and the pedestrian ID.
+- Pedestrian observations: ground truth is optional and off by default; lidar still sees the legs.
 
 ## Open Questions
 

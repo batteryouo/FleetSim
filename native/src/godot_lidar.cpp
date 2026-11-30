@@ -1,5 +1,6 @@
 #include "godot_lidar.hpp"
 #include "native_frames.hpp"
+#include "pedestrians.hpp"
 #include <cmath>
 #include <limits>
 #include <godot_cpp/classes/box_shape3d.hpp>
@@ -138,6 +139,22 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
   }
   const Array ids = snapshot["ids"];
   const PackedFloat64Array poses = snapshot["poses"];
+  PackedFloat64Array legs;
+  if (snapshot.has("pedestrian_legs")) {
+    if (snapshot["pedestrian_legs"].get_type() != Variant::PACKED_FLOAT64_ARRAY) {
+      UtilityFunctions::push_error("Lidar pedestrian_legs must be float64 xy pairs");
+      return {};
+    }
+    legs = snapshot["pedestrian_legs"];
+    if (legs.size() % 2 != 0) {
+      return {};
+    }
+    for (int64_t i = 0; i < legs.size(); ++i) {
+      if (!std::isfinite(legs[i])) {
+        return {};
+      }
+    }
+  }
   if (poses.size() != ids.size() * 3) {
     UtilityFunctions::push_error("Lidar requires three pose values per robot");
     return {};
@@ -204,8 +221,21 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
       const double end_y = y + range_max_ * (s * cosines_[beam] + c * sines_[beam]);
       query->set_to(frames::point_to_godot(frame_, end_x, end_y, mount_z_));
       const Dictionary hit = direct->intersect_ray(query);
-      const double distance = hit.is_empty() ? std::numeric_limits<double>::infinity()
+      double distance = hit.is_empty() ? std::numeric_limits<double>::infinity()
         : static_cast<double>(origin.distance_to(static_cast<Vector3>(hit["position"])));
+      if (mount_z_ >= 0 && mount_z_ <= LEG_HEIGHT) {
+        const double dx = c * cosines_[beam] - s * sines_[beam];
+        const double dy = s * cosines_[beam] + c * sines_[beam];
+        for (int64_t leg = 0; leg < legs.size(); leg += 2) {
+          const double ox = legs[leg] - x, oy = legs[leg + 1] - y;
+          const double along = ox * dx + oy * dy;
+          const double perpendicular = ox * dy - oy * dx;
+          const double discriminant = LEG_RADIUS * LEG_RADIUS - perpendicular * perpendicular;
+          if (discriminant >= 0 && along + std::sqrt(discriminant) >= 0) {
+            distance = std::min(distance, std::max(0.0, along - std::sqrt(discriminant)));
+          }
+        }
+      }
       output[beam] = distance < range_min_ ? -std::numeric_limits<double>::infinity()
         : (distance > range_max_ ? std::numeric_limits<double>::infinity() : distance);
     }
