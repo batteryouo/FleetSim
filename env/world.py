@@ -73,13 +73,15 @@ class World:
   """Lockstep client for one World over a request transport.
 
   `configure` loads a compiled map and one shared robot spec for named robots; `reset` starts an
-  episode from explicit poses; `step` applies one (v, w) action per robot for one control period.
-  Error replies raise ProtocolError and leave the World unchanged. Not thread-safe.
+  episode from explicit poses; `step` applies one (v, w) action per active robot for one control
+  period. A robot that collides is terminated for the rest of the episode. Error replies raise
+  ProtocolError and leave the World unchanged. Not thread-safe.
   """
   def __init__(self, transport, process: WorldProcess | None = None):
     self._transport = transport
     self._process = process
     self._robots = []
+    self._active = []
     self._step = None
   @classmethod
   def launch(cls, godot: str | None = None, timeout: float = 60.0) -> "World":
@@ -96,16 +98,23 @@ class World:
   def request(self, message: dict) -> dict:
     """Sends one raw protocol message and returns the decoded non-error reply.
 
-    Successful configure, reset, and step replies update the client's robot ids and step index,
-    so raw requests and the typed methods can be mixed.
+    Successful configure, reset, and step replies update the client's robot ids, active robots,
+    and step index, so raw requests and the typed methods can be mixed.
     """
     reply = protocol.decode(self._transport.request(protocol.encode(message)))
     if reply["type"] == "configure":
       self._robots = list(reply["robots"])
+      self._active = []
       self._step = None
     elif reply["type"] in ("reset", "step"):
+      robots = reply["robots"]
+      self._active = [robot for robot in self._robots if robot in robots and not robots[robot]["terminated"]]
       self._step = reply["step"]
     return reply
+  @property
+  def active_robots(self) -> list:
+    """Robots that have not terminated in the current episode, in configured order."""
+    return list(self._active)
   def configure(self, map_data: dict, robot_spec: dict, robot_ids, physics_dt: float = 0.01,
                 physics_steps_per_control: int = 10) -> dict:
     """Configures the World; the defaults give a 10 Hz control period of ten 0.01 s steps."""
@@ -121,13 +130,15 @@ class World:
     """Starts an episode with zero velocities; `poses` maps every robot id to (x, y, yaw)."""
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= protocol.MAX_SEED:
       raise ValueError("seed must be an integer in [0, 2**63 - 1]")
-    message = protocol.request("reset", seed=seed, poses=self._per_robot(poses, 3, "pose"))
+    message = protocol.request("reset", seed=seed, poses=self._per_robot(poses, 3, "pose", self._robots))
     return protocol.observation(self.request(message))
   def step(self, actions: dict) -> protocol.Observation:
-    """Advances one control period; `actions` maps every robot id to (v, w)."""
+    """Advances one control period; `actions` maps every active robot id to (v, w)."""
     if self._step is None:
       raise RuntimeError("Reset the World before stepping")
-    message = protocol.request("step", step=self._step, actions=self._per_robot(actions, 2, "action"))
+    if not self._active:
+      raise RuntimeError("Every robot has terminated; reset the World")
+    message = protocol.request("step", step=self._step, actions=self._per_robot(actions, 2, "action", self._active))
     return protocol.observation(self.request(message))
   def close(self) -> None:
     """Asks the World to exit, closes the transport, and stops a launched process."""
@@ -144,8 +155,8 @@ class World:
     return self
   def __exit__(self, *exc):
     self.close()
-  def _per_robot(self, values: dict, width: int, label: str) -> dict:
-    if set(values) != set(self._robots):
-      raise ValueError(f"Expected one {label} for each configured robot: {self._robots}")
+  def _per_robot(self, values: dict, width: int, label: str, robots: list) -> dict:
+    if set(values) != set(robots):
+      raise ValueError(f"Expected one {label} for each of {robots}")
     return {robot_id: protocol.vector(values[robot_id], width, f"{label} for {robot_id}")
-            for robot_id in self._robots}
+            for robot_id in robots}

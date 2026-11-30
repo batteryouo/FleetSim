@@ -162,7 +162,7 @@ class Milestone4Tests(unittest.TestCase):
       with self.assertRaises(ProtocolError) as context:
         world.request(message)
       self.assertEqual(context.exception.code, code, context.exception.message)
-    rejected("protocol_version", {**protocol.request("close"), "protocol": 2})
+    rejected("protocol_version", {**protocol.request("close"), "protocol": protocol.PROTOCOL_VERSION - 1})
     rejected("protocol_version", {"type": "close"})
     rejected("unknown_type", protocol.request("teleport"))
     rejected("invalid_state", protocol.request("reset", seed=1, poses=poses))
@@ -230,7 +230,7 @@ class ClientValidationTests(unittest.TestCase):
     def close(self):
       pass
   def _world(self):
-    world = World(self.Fake([{"protocol": 1, "type": "configure", "robots": ["r0"]}]))
+    world = World(self.Fake([protocol.request("configure", robots=["r0"])]))
     world.configure({"version": 1}, {"id": "a100"}, ["r0"])
     return world
   def test_client_validates_before_sending(self):
@@ -251,12 +251,13 @@ class ClientValidationTests(unittest.TestCase):
         world.configure({"version": 1}, {"id": "a100"}, ["r0"], physics_steps_per_control=steps)
     self.assertEqual(world._transport.sent, [])
   def test_raw_requests_update_client_state(self):
-    mismatch = {"protocol": 1, "type": "error", "code": "step_mismatch", "message": "x"}
+    mismatch = protocol.request("error", code="step_mismatch", message="x")
+    robots = {"r0": {"terminated": False}}
     world = self._world()
-    world._transport.replies = [{"protocol": 1, "type": "reset", "step": 0},
-                                {"protocol": 1, "type": "step", "step": 1},
-                                {"protocol": 1, "type": "reset", "step": 0}, mismatch,
-                                {"protocol": 1, "type": "configure", "robots": ["r1"]}]
+    world._transport.replies = [protocol.request("reset", step=0, robots=robots),
+                                protocol.request("step", step=1, robots=robots),
+                                protocol.request("reset", step=0, robots=robots), mismatch,
+                                protocol.request("configure", robots=["r1"])]
     for message in [protocol.request("reset", seed=1, poses={"r0": [0, 0, 0]}),
                     protocol.request("step", step=0, actions={"r0": [0, 0]}),
                     protocol.request("reset", seed=1, poses={"r0": [0, 0, 0]})]:
@@ -271,9 +272,9 @@ class ClientValidationTests(unittest.TestCase):
       world.reset(1, {"r0": [0, 0, 0]})
   def test_error_and_foreign_replies_raise_protocol_error(self):
     with self.assertRaises(ProtocolError) as context:
-      protocol.decode(protocol.encode({"protocol": 1, "type": "error", "code": "step_mismatch", "message": "x"}))
+      protocol.decode(protocol.encode(protocol.request("error", code="step_mismatch", message="x")))
     self.assertEqual(context.exception.code, "step_mismatch")
-    for payload in [protocol.encode({"protocol": 2, "type": "close"}), protocol.encode([1]), b"\xc1"]:
+    for payload in [protocol.encode({"protocol": protocol.PROTOCOL_VERSION - 1, "type": "close"}), protocol.encode([1]), b"\xc1"]:
       with self.subTest(payload=payload), self.assertRaises(ProtocolError):
         protocol.decode(payload)
 

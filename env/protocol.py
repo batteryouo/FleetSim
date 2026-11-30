@@ -1,11 +1,11 @@
-"""World protocol version 1 encoding and reply types; see docs/protocol.md."""
+"""World protocol version 2 encoding and reply types; see docs/protocol.md."""
 from dataclasses import dataclass
 import math
 
 import msgpack
 import numpy as np
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_SEED = 2 ** 63 - 1
 
 class ProtocolError(RuntimeError):
@@ -27,14 +27,23 @@ class Scan:
 
 @dataclass(frozen=True)
 class RobotObservation:
-  """Ground-truth REP-103 pose (x, y, yaw), applied velocity (v, w), and lidar scan."""
+  """Ground-truth REP-103 pose (x, y, yaw), applied velocity (v, w), and lidar scan.
+
+  `terminated` is true in the reply for the step in which the robot collided; the robot then stays
+  in the World as an obstacle and is absent from later observations.
+  """
   pose: tuple
   velocity: tuple
+  terminated: bool
   scan: Scan
 
 @dataclass(frozen=True)
 class Observation:
-  """World state after a reset or step; `time` is `step` control periods in seconds."""
+  """World state after a reset or step; `time` is `step` control periods in seconds.
+
+  `robots` holds the robots that were active when the request began. `events` lists collision
+  maps `{type, robot, with, other, time}` in time order; see docs/protocol.md.
+  """
   seed: int
   step: int
   time: float
@@ -69,7 +78,7 @@ def observation(reply: dict) -> Observation:
       raise ProtocolError("malformed", "ranges must be little-endian float64 values")
     ranges = np.frombuffer(scan["ranges"], dtype="<f8")
     robots[robot_id] = RobotObservation(
-      tuple(data["pose"]), tuple(data["velocity"]),
+      tuple(data["pose"]), tuple(data["velocity"]), data["terminated"],
       Scan(scan["angle_min"], scan["angle_max"], scan["angle_increment"],
            scan["range_min"], scan["range_max"], ranges))
   return Observation(reply["seed"], reply["step"], reply["time"], robots, reply["events"])

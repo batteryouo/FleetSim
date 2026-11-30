@@ -20,8 +20,16 @@ proxy updates, beam loops, and scan assembly execute in C++. The public GDScript
 adapter preserves the lidar interface in `docs/robot-spec.md`. Explicit close
 and native destruction release RIDs and shape references. The coordinate basis
 is supplied by `sim/bridge/frames.gd` and applied by `sim/bridge/native_frames.hpp`;
-the native code does not define another axis mapping. Both classes share the existing `cadence_kinematics` library name
-and descriptor, so build commands and deployment paths stay unchanged.
+the native code does not define another axis mapping.
+
+`native/src/collision.cpp` implements swept robot collision checks in portable
+C++17 without Godot types: conservative advancement along each robot's arc from
+`kinematics.cpp`, against a uniform-grid index of body-height map boxes and
+other robots' discs. `godot_collision.cpp` registers `CadenceCollision`, which
+`sim/world/collision.gd` loads; the contract is in `docs/protocol.md`.
+
+All classes share the existing `cadence_kinematics` library name and descriptor,
+so build commands and deployment paths stay unchanged.
 
 ## Dependencies and compatibility
 

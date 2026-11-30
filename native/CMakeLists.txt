@@ -18,6 +18,8 @@ add_library(cadence_kinematics SHARED
   src/kinematics.cpp
   src/godot_kinematics.cpp
   src/godot_lidar.cpp
+  src/collision.cpp
+  src/godot_collision.cpp
   src/register_types.cpp
 )
 target_link_libraries(cadence_kinematics PRIVATE godot::cpp)

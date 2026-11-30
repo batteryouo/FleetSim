@@ -229,14 +229,20 @@ transport-independent. The physics step and control period are configured
 separately, and one scan is taken per control period. Same-seed runs produce
 bit-identical replies across processes. Robot spec v1 adds an explicit footprint
 centre, so the A100's collision disc sits 0.068 m ahead of the axle frame.
-Stage 2, robot collision handling, noise, and multi-node operation remain outside
-this implementation.
+Milestone 5 adds World-side swept collision checks in the C++ GDExtension and
+protocol version 2. Each physics step follows every robot's actual arc against
+body-height map geometry and other robots, so thin walls and high-speed head-on
+approaches cannot be skipped. A colliding robot is terminated and stays as an
+obstacle; collision events and per-robot `terminated` flags are reported.
+Stage 2, noise, pedestrians, and multi-node operation remain outside this
+implementation.
 
 ## Decisions
 
 - Training paradigm: Python-native reinforcement learning first, through the PettingZoo wrapper planned for Milestone 7. ROS 2 / Nav2 is not in the loop; the protocol stays extensible for a later adapter.
 - Transport and serialization: ZeroMQ and MessagePack, kept separate from the World logic (`docs/protocol.md`).
 - Control rate: 10 Hz by default, with one lidar scan per control step and a separately configured physics step.
+- Collision scope: a collision terminates only the robots involved. A terminated robot stays at its contact pose as an obstacle for the rest of the episode.
 
 ## Open Questions
 
@@ -246,5 +252,4 @@ These are undecided. Do not assume an answer; ask, or implement in a way that ke
 - Robot platform: A100. Its URDF and Gazebo xacro files are local references under `tmp/`, not tracked. The lidar model is needed to confirm scan parameters (beam count, angle range, range limits). Controller configuration is needed to confirm the provisional acceleration limits.
 - Map source: hand-written specs, an existing occupancy grid, or a floor plan?
 - Blender version to pin; broader Python and Godot version compatibility to validate.
-- Collision termination scope: only the robots involved, or the whole episode?
 - Lidar rate below the control rate, and noise models; Milestone 4 scans once per control period without noise.

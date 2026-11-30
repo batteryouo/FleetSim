@@ -25,6 +25,14 @@ double normalize_yaw(double angle) {
 }
 }
 
+void arc_pose(const double *state, double v, double w, double t, double *pose) {
+  const double half_turn = w * t / 2.0;
+  const double distance = v * t * sinc(half_turn);
+  const double heading = state[2] + half_turn;
+  pose[0] = state[0] + distance * std::cos(heading);
+  pose[1] = state[1] + distance * std::sin(heading);
+  pose[2] = normalize_yaw(state[2] + w * t);
+}
 void integrate_batch(const double *states, const double *previous_velocities,
   const double *commands, std::size_t count, double dt, const MotionLimits &limits,
   double *next_states, double *velocities) {
@@ -39,12 +47,7 @@ void integrate_batch(const double *states, const double *previous_velocities,
       commands[velocity_index + 1] - previous_velocities[velocity_index + 1], -angular_delta, angular_delta);
     v = std::clamp(v, limits.min_linear_velocity, limits.max_linear_velocity);
     w = std::clamp(w, limits.min_angular_velocity, limits.max_angular_velocity);
-    const double half_turn = w * dt / 2.0;
-    const double distance = v * dt * sinc(half_turn);
-    const double heading = states[pose_index + 2] + half_turn;
-    next_states[pose_index] = states[pose_index] + distance * std::cos(heading);
-    next_states[pose_index + 1] = states[pose_index + 1] + distance * std::sin(heading);
-    next_states[pose_index + 2] = normalize_yaw(states[pose_index + 2] + w * dt);
+    arc_pose(states + pose_index, v, w, dt, next_states + pose_index);
     velocities[velocity_index] = v;
     velocities[velocity_index + 1] = w;
   }

@@ -1,11 +1,13 @@
 extends RefCounted
-## Lockstep World behind protocol version 1; see docs/protocol.md.
+## Lockstep World behind protocol version 2; see docs/protocol.md.
 ##
 ## `handle(request)` takes one decoded request dictionary and returns the reply dictionary. It
 ## owns no transport, clock or randomness. A rejected request returns an error reply and leaves
 ## the configuration and episode state unchanged. `closed` becomes true after a close request.
+## A robot that collides is terminated and stays at its contact pose as an obstacle.
 
-const PROTOCOL_VERSION := 1
+const PROTOCOL_VERSION := 2
+const Collision = preload("res://world/collision.gd")
 const Kinematics = preload("res://robots/kinematics.gd")
 const Lidar = preload("res://sensors/lidar_kernel.gd")
 const MAP_VERSION := 1
@@ -13,6 +15,7 @@ const ROBOT_VERSION := 1
 var closed := false
 var _id_pattern := RegEx.create_from_string("^[A-Za-z][A-Za-z0-9_]*$")
 var _lidar: RefCounted
+var _collision: RefCounted
 var _spec := {}
 var _ids: Array[String] = []
 var _physics_dt := 0.0
@@ -21,6 +24,7 @@ var _seed := -1
 var _step := 0
 var _states := PackedFloat64Array()
 var _velocities := PackedFloat64Array()
+var _active := PackedByteArray()
 
 func handle(request: Variant) -> Dictionary:
   if not request is Dictionary:
@@ -50,6 +54,7 @@ func close() -> void:
   if _lidar != null:
     _lidar.close()
     _lidar = null
+  _collision = null
   _spec = {}
   _ids.clear()
   _seed = -1
@@ -96,9 +101,14 @@ func _configure(request: Dictionary) -> Dictionary:
   var lidar := Lidar.new()
   if lidar.configure(map, spec) != OK:
     return _error("invalid_argument", "The lidar rejected the map or robot spec")
+  var collision := Collision.new()
+  if collision.configure(map, spec) != OK:
+    lidar.close()
+    return _error("invalid_argument", "Collision checking rejected the map or robot spec")
   await (Engine.get_main_loop() as SceneTree).physics_frame
   close()
   _lidar = lidar
+  _collision = collision
   _spec = spec
   _ids = ids
   _physics_dt = float(dt)
@@ -118,12 +128,16 @@ func _reset(request: Dictionary) -> Dictionary:
     return _error("invalid_state", "Configure the World before reset")
   if typeof(request["seed"]) != TYPE_INT or request["seed"] < 0:
     return _error("invalid_argument", "seed must be a non-negative 64-bit integer")
-  var states = _per_robot(request["poses"], 3)
+  var states = _per_robot(request["poses"], 3, _all_active())
   if states is String:
     return _error("invalid_argument", "poses: " + states)
+  var contacts: Array = _collision.contacts(states)
+  if not contacts.is_empty():
+    var contact: Dictionary = contacts[0]
+    return _error("invalid_argument", "poses: %s starts in contact with %s" % [_ids[contact["robot"]], _other(contact)])
   var velocities := PackedFloat64Array()
   velocities.resize(2 * _ids.size())
-  return _commit("reset", request["seed"], 0, states, velocities)
+  return _commit("reset", request["seed"], 0, states, velocities, _all_active(), _all_active(), [])
 
 func _step_world(request: Dictionary) -> Dictionary:
   var problem := _fields(request, ["step", "actions"])
@@ -133,21 +147,34 @@ func _step_world(request: Dictionary) -> Dictionary:
     return _error("invalid_state", "Reset the World before stepping")
   if typeof(request["step"]) != TYPE_INT or request["step"] != _step:
     return _error("step_mismatch", "The World is at step %d" % _step)
-  var commands = _per_robot(request["actions"], 2)
+  if not 1 in _active:
+    return _error("invalid_state", "Every robot has terminated; reset the World")
+  var commands = _per_robot(request["actions"], 2, _active)
   if commands is String:
     return _error("invalid_argument", "actions: " + commands)
   var states := _states
   var velocities := _velocities
+  var active := _active
+  var events := []
   for substep in range(_substeps):
-    var result := Kinematics.advance(states, velocities, commands, _physics_dt, _spec)
-    if result.is_empty():
+    var motion := Kinematics.advance(states, velocities, commands, _physics_dt, _spec)
+    if motion.is_empty():
       return _error("internal", "Kinematics rejected the step")
+    var result: Dictionary = _collision.sweep(states, motion["states"], motion["velocities"], active, _physics_dt)
+    if result.is_empty():
+      return _error("internal", "Collision checking rejected the step")
     states = result["states"]
     velocities = result["velocities"]
-  return _commit("step", _seed, _step + 1, states, velocities)
+    active = result["active"]
+    for contact in result["contacts"]:
+      events.append({"type": "collision", "robot": _ids[contact["robot"]], "with": contact["with"],
+        "other": _other(contact), "time": _step * _control_period() + substep * _physics_dt + contact["time"]})
+  return _commit("step", _seed, _step + 1, states, velocities, _active, active, events)
 
-## Scans the candidate state and adopts it only when the observation is complete.
-func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Array, velocities: PackedFloat64Array) -> Dictionary:
+## Scans the candidate state and adopts it only when the observation is complete. `reported`
+## marks the robots that were active when the request began; only they appear in the reply.
+func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Array,
+    velocities: PackedFloat64Array, reported: PackedByteArray, active: PackedByteArray, events: Array) -> Dictionary:
   var scans: Array[Dictionary] = _lidar.scan_batch({"ids": _ids, "poses": states, "robot_spec": _spec})
   if scans.size() != _ids.size():
     return _error("internal", "Lidar did not return one scan per robot")
@@ -155,12 +182,16 @@ func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Ar
   _step = step
   _states = states
   _velocities = velocities
+  _active = active
   var robots := {}
   for index in range(_ids.size()):
+    if not reported[index]:
+      continue
     var scan := scans[index]
     robots[_ids[index]] = {
       "pose": [states[3 * index], states[3 * index + 1], states[3 * index + 2]],
       "velocity": [velocities[2 * index], velocities[2 * index + 1]],
+      "terminated": active[index] == 0,
       "scan": {"angle_min": scan["angle_min"], "angle_max": scan["angle_max"],
         "angle_increment": scan["angle_increment"], "range_min": scan["range_min"],
         "range_max": scan["range_max"], "ranges": scan["ranges"].to_byte_array()},
@@ -170,15 +201,25 @@ func _commit(type: String, episode_seed: int, step: int, states: PackedFloat64Ar
   reply["step"] = _step
   reply["time"] = _step * _control_period()
   reply["robots"] = robots
-  reply["events"] = []
+  reply["events"] = events
   return reply
 
-## Returns a float64 buffer in configured robot order, or an error message.
-func _per_robot(values: Variant, width: int) -> Variant:
-  if not values is Dictionary or values.size() != _ids.size():
-    return "expected exactly one entry for each of %s" % [_ids]
+## Returns a float64 buffer in configured robot order, or an error message. Values are required
+## exactly for the robots flagged in `expected`; the others are filled with zeros.
+func _per_robot(values: Variant, width: int, expected: PackedByteArray) -> Variant:
+  var ids := []
+  for index in range(_ids.size()):
+    if expected[index]:
+      ids.append(_ids[index])
+  if not values is Dictionary or values.size() != ids.size():
+    return "expected exactly one entry for each of %s" % [ids]
   var result := PackedFloat64Array()
-  for id in _ids:
+  for index in range(_ids.size()):
+    if not expected[index]:
+      for component in range(width):
+        result.append(0.0)
+      continue
+    var id := _ids[index]
     var value = values.get(id)
     if not value is Array or value.size() != width:
       return "%s must be an array of %d numbers" % [id, width]
@@ -187,6 +228,17 @@ func _per_robot(values: Variant, width: int) -> Variant:
         return "%s must contain finite numbers" % id
       result.append(float(number))
   return result
+
+func _all_active() -> PackedByteArray:
+  var active := PackedByteArray()
+  active.resize(_ids.size())
+  active.fill(1)
+  return active
+
+func _other(contact: Dictionary) -> String:
+  if contact["with"] == "robot":
+    return _ids[contact["other"]]
+  return contact["other"]
 
 func _fields(request: Dictionary, required: Array) -> String:
   var allowed := required + ["protocol", "type"]

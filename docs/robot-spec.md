@@ -208,8 +208,8 @@ Separate isolated-project tests verify loading without editor caches and failure
 when the native library is missing.
 
 The test harness exchanges complete test fixtures with a headless process; it is
-not a runtime Python bridge. Robot collision handling, noise, and dispatch remain
-outside the implementation.
+not a runtime Python bridge. Collision checks run in the World; see
+`docs/protocol.md`. Noise and dispatch remain outside the implementation.
 
 ## Batched lidar queries (Milestone 3 stage 1)
 

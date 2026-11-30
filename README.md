@@ -7,8 +7,9 @@ kinematics implemented in a C++ GDExtension. Milestone 3 stage 1 adds batched li
 queries implemented in the C++ GDExtension using Jolt 3D, with an exported-release benchmark.
 Layered source-plan tooling produces local ward drafts and PDF overlays.
 Milestone 4 adds a versioned ZeroMQ/MessagePack World protocol and the Python
-`env.World` lockstep client. Robot collision handling, noise, and multi-node
-operation remain later work.
+`env.World` lockstep client. Milestone 5 adds swept collision checks: a robot
+that collides is terminated and stays as an obstacle. Noise, pedestrians, and
+multi-node operation remain later work.
 
 ## Setup
 
@@ -151,8 +152,17 @@ rejected requests that leave the World unchanged, and process exit behaviour:
 python -m unittest discover -s tests -p test_milestone4.py -v
 ```
 
-See [World protocol v1](docs/protocol.md) for messages, errors, and a Python
-example.
+Milestone 5 tests high-speed head-on approaches, a thin wall that a coarse step
+would skip, the offset footprint sweeping while turning in place, body-height
+filtering, terminated robots that remain obstacles, contact rejection at reset,
+and identical replays of episodes with collisions:
+
+```powershell
+python -m unittest discover -s tests -p test_milestone5.py -v
+```
+
+See [World protocol v2](docs/protocol.md) for messages, collisions, errors, and a
+Python example.
 
 To run only the headless ray check against the generated map:
 
