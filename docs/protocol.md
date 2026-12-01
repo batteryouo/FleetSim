@@ -58,6 +58,11 @@ client to another process or machine changes the endpoint, not the World.
   list spawns at goal nav_points. `avoid_robots` and `observe` are booleans,
   both false by default. Unknown pedestrian fields are rejected.
 
+When lidar cannot register all map shapes and robot bodies, or the required
+body count exceeds Jolt's configured limit, `configure` returns
+`invalid_argument` with a diagnostic. The previous configuration and episode
+remain usable.
+
 A successful `configure` replaces any previous configuration and ends the
 current episode. `reset` requires a configuration; `step` requires an episode.
 

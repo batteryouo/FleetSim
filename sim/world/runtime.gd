@@ -106,8 +106,8 @@ func _configure(request: Dictionary) -> Dictionary:
   if Kinematics.advance(PackedFloat64Array(), PackedFloat64Array(), PackedFloat64Array(), float(dt), spec).is_empty():
     return _error("invalid_argument", "The robot spec's motion limits or physics_dt were rejected")
   var lidar := Lidar.new()
-  if lidar.configure(map, spec) != OK:
-    return _error("invalid_argument", "The lidar rejected the map or robot spec")
+  if lidar.configure(map, spec, ids) != OK:
+    return _error("invalid_argument", lidar.error())
   var collision := Collision.new()
   if collision.configure(map, spec) != OK:
     lidar.close()

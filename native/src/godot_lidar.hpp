@@ -2,6 +2,7 @@
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/shape3d.hpp>
 #include <godot_cpp/variant/basis.hpp>
+#include <godot_cpp/variant/string.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/transform3d.hpp>
@@ -20,11 +21,18 @@ class CadenceLidar : public godot::RefCounted {
   std::vector<double> cosines_, sines_;
   double mount_x_ = 0, mount_y_ = 0, mount_z_ = 0, body_z_ = 0, center_x_ = 0, center_y_ = 0;
   double angle_min_ = 0, angle_max_ = 0, increment_ = 0, range_min_ = 0, range_max_ = 0;
-  godot::RID create_body(godot::RID shape, const godot::Transform3D &transform);
+  godot::String error_;
+  int64_t body_limit_ = 0;
+  godot::RID create_body();
+  void attach_body(godot::RID body, const godot::Transform3D &transform);
+  bool verify_body(godot::RID body, const std::vector<godot::Vector3> &centers);
+  godot::RID create_robot_body(const godot::Transform3D &transform);
 protected:
   static void _bind_methods();
 public:
-  int configure(const godot::Dictionary &map, const godot::Dictionary &robot, const godot::Basis &frame);
+  int configure(const godot::Dictionary &map, const godot::Dictionary &robot, const godot::Basis &frame,
+    const godot::Array &robot_ids = godot::Array());
+  godot::String error() const { return error_; }
   godot::TypedArray<godot::Dictionary> scan_batch(const godot::Dictionary &snapshot);
   void close();
   ~CadenceLidar() override;

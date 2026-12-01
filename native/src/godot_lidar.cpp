@@ -1,13 +1,18 @@
 #include "godot_lidar.hpp"
 #include "native_frames.hpp"
 #include "pedestrians.hpp"
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <tuple>
 #include <godot_cpp/classes/box_shape3d.hpp>
 #include <godot_cpp/classes/cylinder_shape3d.hpp>
 #include <godot_cpp/classes/physics_server3d.hpp>
 #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
 #include <godot_cpp/classes/physics_ray_query_parameters3d.hpp>
+#include <godot_cpp/classes/physics_point_query_parameters3d.hpp>
+#include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/packed_float64_array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -16,6 +21,15 @@ namespace cadence {
 using namespace godot;
 namespace {
 constexpr uint32_t LIDAR_LAYER = 1;
+constexpr uint32_t VALIDATION_LAYER = 2;
+constexpr std::size_t SHAPES_PER_BODY = 64;
+constexpr double TILE_SIZE = 8.0;
+constexpr int64_t SINGLE_BOX_MAP_LIMIT = 512;
+constexpr const char *JOLT_LIMIT = "physics/jolt_physics_3d/limits/max_bodies";
+
+bool positive_finite(real_t value) {
+  return std::isfinite(value) && value > 0;
+}
 bool number(const Variant &value, double &out) {
   if (value.get_type() != Variant::FLOAT && value.get_type() != Variant::INT) {
     return false;
@@ -39,15 +53,23 @@ struct Wall {
 }
 
 void CadenceLidar::_bind_methods() {
-  ClassDB::bind_method(D_METHOD("configure", "map", "robot", "frame"), &CadenceLidar::configure);
+  ClassDB::bind_method(D_METHOD("configure", "map", "robot", "frame", "robot_ids"),
+    &CadenceLidar::configure, DEFVAL(Array()));
+  ClassDB::bind_method(D_METHOD("error"), &CadenceLidar::error);
   ClassDB::bind_method(D_METHOD("scan_batch", "snapshot"), &CadenceLidar::scan_batch);
   ClassDB::bind_method(D_METHOD("close"), &CadenceLidar::close);
 }
-int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, const Basis &frame) {
+int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, const Basis &frame, const Array &robot_ids) {
   close();
-  auto invalid = []() {
-    UtilityFunctions::push_error("Lidar requires a valid compiled REP-103 map, robot spec, and orthonormal frame");
-    return ERR_INVALID_PARAMETER;
+  error_ = "";
+  auto fail = [this](Error code, const String &message) {
+    close();
+    error_ = message;
+    UtilityFunctions::push_error(message);
+    return code;
+  };
+  auto invalid = [&]() {
+    return fail(ERR_INVALID_PARAMETER, "Lidar requires a valid compiled REP-103 map, robot spec, and orthonormal frame");
   };
   if (map.get("frame", "") != Variant("rep103") || map.get("primitives", Variant()).get_type() != Variant::ARRAY
       || robot.get("body", Variant()).get_type() != Variant::DICTIONARY
@@ -74,8 +96,22 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
       || range_min_ < 0 || range_max_ <= range_min_) {
     return invalid();
   }
-  std::vector<Wall> walls;
+  if (!positive_finite(static_cast<real_t>(radius)) || !positive_finite(static_cast<real_t>(hi - lo))) {
+    return invalid();
+  }
+  Dictionary seen_ids;
+  for (int64_t index = 0; index < robot_ids.size(); ++index) {
+    if (robot_ids[index].get_type() != Variant::STRING || seen_ids.has(robot_ids[index])) {
+      return invalid();
+    }
+    seen_ids[robot_ids[index]] = true;
+  }
+  std::map<std::tuple<double, double, int>, std::vector<Wall>> tiles;
+  std::vector<std::vector<Wall>> batches;
   const Array primitives = map["primitives"];
+  body_limit_ = ProjectSettings::get_singleton()->get_setting_with_override(JOLT_LIMIT);
+  // Keep small maps on Jolt's single-box ray path when the space has room for them.
+  const bool batch = primitives.size() > SINGLE_BOX_MAP_LIMIT || primitives.size() + robot_ids.size() + 1 > body_limit_;
   for (int64_t index = 0; index < primitives.size(); ++index) {
     if (primitives[index].get_type() != Variant::DICTIONARY) {
       return invalid();
@@ -88,7 +124,24 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
         || !field(primitive, "z_max", wall.hi) || wall.hi <= wall.lo) {
       return invalid();
     }
-    walls.push_back(wall);
+    // An oversized box would make the compound's broad-phase bounds span unrelated tiles.
+    if (!batch || wall.width > TILE_SIZE || wall.depth > TILE_SIZE) {
+      batches.push_back({wall});
+    } else {
+      const int height_band = wall.hi < mount_z_ ? -1 : (wall.lo > mount_z_ ? 1 : 0);
+      tiles[{std::floor(wall.x / TILE_SIZE), std::floor(wall.y / TILE_SIZE), height_band}].push_back(wall);
+    }
+  }
+  for (const auto &entry : tiles) {
+    const auto &tile = entry.second;
+    for (std::size_t start = 0; start < tile.size(); start += SHAPES_PER_BODY) {
+      batches.emplace_back(tile.begin() + start, tile.begin() + std::min(start + SHAPES_PER_BODY, tile.size()));
+    }
+  }
+  const int64_t required = static_cast<int64_t>(batches.size()) + robot_ids.size() + 1; // The default area uses a slot.
+  if (required > body_limit_) {
+    return fail(ERR_INVALID_PARAMETER, String("Lidar needs {0} Jolt bodies including the default area, exceeding {1} ({2})")
+        .format(Array::make(required, JOLT_LIMIT, body_limit_)));
   }
   frame_ = frame;
   spec_ = robot.duplicate(true);
@@ -101,33 +154,135 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
   }
   auto *server = PhysicsServer3D::get_singleton();
   space_ = server->space_create();
+  if (!space_.is_valid() || !server->space_get_direct_state(space_)) {
+    return fail(ERR_CANT_CREATE, "Lidar could not create or access its Jolt query space");
+  }
   server->space_set_active(space_, true);
   Ref<CylinderShape3D> cylinder;
   cylinder.instantiate();
+  if (cylinder.is_null() || !cylinder->get_rid().is_valid()) {
+    return fail(ERR_CANT_CREATE, "Lidar could not create the robot cylinder shape");
+  }
   cylinder->set_radius(radius);
   cylinder->set_height(hi - lo);
   cylinder->set_margin(0);
   robot_shape_ = cylinder;
-  for (const auto &wall : walls) {
-    Ref<BoxShape3D> shape;
-    shape.instantiate();
-    shape->set_size(frames::size_to_godot(frame_, wall.width, wall.depth, wall.hi - wall.lo));
-    shape->set_margin(0);
-    shapes_.push_back(shape);
-    const Transform3D transform = frames::wall_to_godot(frame_, wall.x, wall.y, wall.lo + (wall.hi - wall.lo) / 2, wall.yaw);
-    walls_.push_back(create_body(shape->get_rid(), transform));
+  std::vector<std::vector<Vector3>> batch_centers;
+  batch_centers.reserve(batches.size());
+  for (const auto &walls : batches) {
+    const RID body = create_body();
+    if (!body.is_valid()) {
+      return fail(ERR_CANT_CREATE, "Lidar could not create a Jolt static body");
+    }
+    walls_.push_back(body);
+    const Wall &anchor = walls.front();
+    const bool single_box = walls.size() == 1;
+    const Transform3D transform = single_box
+      ? frames::wall_to_godot(frame_, anchor.x, anchor.y, anchor.lo + (anchor.hi - anchor.lo) / 2, anchor.yaw)
+      : Transform3D(Basis(), frames::point_to_godot(frame_, anchor.x, anchor.y, 0));
+    auto &centers = batch_centers.emplace_back();
+    centers.reserve(walls.size());
+    for (const Wall &wall : walls) {
+      const auto size = frames::size_to_godot(frame_, wall.width, wall.depth, wall.hi - wall.lo);
+      const auto pose = frames::wall_to_godot(frame_, wall.x, wall.y, wall.lo + (wall.hi - wall.lo) / 2, wall.yaw);
+      if (!positive_finite(size.x) || !positive_finite(size.y) || !positive_finite(size.z) || !pose.is_finite()) {
+        return fail(ERR_INVALID_PARAMETER, "Lidar box dimensions or transform are outside the physics precision range");
+      }
+      Ref<BoxShape3D> shape;
+      shape.instantiate();
+      if (shape.is_null() || !shape->get_rid().is_valid()) {
+        return fail(ERR_CANT_CREATE, "Lidar could not create a Jolt box shape");
+      }
+      shape->set_size(size);
+      shape->set_margin(0);
+      shapes_.push_back(shape);
+      auto local_pose = pose;
+      local_pose.origin -= transform.origin;
+      server->body_add_shape(body, shape->get_rid(), single_box ? Transform3D() : local_pose);
+      centers.push_back(pose.origin);
+    }
+    attach_body(body, transform);
   }
+  // Jolt flushes pending body additions at the first query. Let it insert the static bodies together.
+  for (std::size_t i = 0; i < walls_.size(); ++i) {
+    if (!verify_body(walls_[i], batch_centers[i])) {
+      return fail(ERR_CANT_CREATE, "Lidar could not register every box shape in its Jolt static body");
+    }
+  }
+  for (int64_t index = 0; index < robot_ids.size(); ++index) {
+    const RID body = create_robot_body(Transform3D());
+    if (!body.is_valid()) {
+      return fail(ERR_CANT_CREATE, "Lidar could not register a robot body in its Jolt space");
+    }
+    robots_[robot_ids[index]] = body;
+  }
+  // Validate the entire robot budget now. Insert the actual proxies at their first snapshot poses.
+  const Array validated_bodies = robots_.values();
+  for (int64_t index = 0; index < validated_bodies.size(); ++index) {
+    if (!verify_body(validated_bodies[index], {Vector3()})) {
+      return fail(ERR_CANT_CREATE, "Lidar could not register a robot body in its Jolt space");
+    }
+  }
+  for (int64_t index = 0; index < validated_bodies.size(); ++index) {
+    server->free_rid(validated_bodies[index]);
+  }
+  robots_.clear();
   return OK;
 }
-RID CadenceLidar::create_body(RID shape, const Transform3D &transform) {
+RID CadenceLidar::create_body() {
   auto *server = PhysicsServer3D::get_singleton();
   const RID body = server->body_create();
-  server->body_set_mode(body, PhysicsServer3D::BODY_MODE_STATIC);
-  server->body_set_collision_layer(body, LIDAR_LAYER);
-  server->body_set_collision_mask(body, 0);
-  server->body_add_shape(body, shape);
+  if (body.is_valid()) {
+    server->body_set_mode(body, PhysicsServer3D::BODY_MODE_STATIC);
+    server->body_set_collision_layer(body, LIDAR_LAYER);
+    server->body_set_collision_mask(body, 0);
+  }
+  return body;
+}
+void CadenceLidar::attach_body(RID body, const Transform3D &transform) {
+  auto *server = PhysicsServer3D::get_singleton();
   server->body_set_state(body, PhysicsServer3D::BODY_STATE_TRANSFORM, transform);
   server->body_set_space(body, space_);
+}
+bool CadenceLidar::verify_body(RID body, const std::vector<Vector3> &centers) {
+  auto *server = PhysicsServer3D::get_singleton();
+  server->body_set_collision_layer(body, VALIDATION_LAYER);
+  // RID allocation and body_set_space do not confirm insertion into Jolt's query tree.
+  // Isolate this body while verifying the index of every installed subshape.
+  auto *direct = server->space_get_direct_state(space_);
+  Ref<PhysicsPointQueryParameters3D> query;
+  query.instantiate();
+  query->set_collision_mask(VALIDATION_LAYER);
+  const int count = static_cast<int>(centers.size());
+  if (!direct || server->body_get_shape_count(body) != count) {
+    return false;
+  }
+  for (int i = 0; i < count; ++i) {
+    query->set_position(centers[i]);
+    bool found = false;
+    const auto hits = direct->intersect_point(query, count);
+    for (int64_t j = 0; j < hits.size(); ++j) {
+      const Dictionary hit = hits[j];
+      if (hit["rid"] == Variant(body) && static_cast<int>(hit["shape"]) == i) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      return false;
+    }
+  }
+  server->body_set_collision_layer(body, LIDAR_LAYER);
+  return true;
+}
+RID CadenceLidar::create_robot_body(const Transform3D &transform) {
+  const RID body = create_body();
+  if (!body.is_valid()) {
+    return {};
+  }
+  auto *server = PhysicsServer3D::get_singleton();
+  server->body_add_shape(body, robot_shape_->get_rid());
+  attach_body(body, transform);
   return body;
 }
 TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
@@ -138,6 +293,10 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
     return {};
   }
   const Array ids = snapshot["ids"];
+  if (static_cast<int64_t>(walls_.size()) + ids.size() + 1 > body_limit_) {
+    UtilityFunctions::push_error("Lidar snapshot exceeds the configured Jolt body limit");
+    return {};
+  }
   const PackedFloat64Array poses = snapshot["poses"];
   PackedFloat64Array legs;
   if (snapshot.has("pedestrian_legs")) {
@@ -187,6 +346,7 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
       robots_.erase(previous[index]);
     }
   }
+  std::vector<std::pair<RID, Vector3>> new_bodies;
   // Static transforms are immediate for teleported query proxies; kinematic updates wait for a physics step.
   for (int64_t index = 0; index < ids.size(); ++index) {
     const double c = std::cos(state[index * 3 + 2]), s = std::sin(state[index * 3 + 2]);
@@ -194,9 +354,22 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
     const double y = state[index * 3 + 1] + s * center_x_ + c * center_y_;
     const Transform3D transform(Basis(), frames::point_to_godot(frame_, x, y, body_z_));
     if (!robots_.has(ids[index])) {
-      robots_[ids[index]] = create_body(robot_shape_->get_rid(), transform);
+      const RID body = create_robot_body(transform);
+      if (!body.is_valid()) {
+        UtilityFunctions::push_error("Lidar could not register a robot body in its Jolt space");
+        return {};
+      }
+      robots_[ids[index]] = body;
+      new_bodies.emplace_back(body, transform.origin);
     } else {
       server->body_set_state(robots_[ids[index]], PhysicsServer3D::BODY_STATE_TRANSFORM, transform);
+    }
+  }
+  for (const auto &entry : new_bodies) {
+    if (!verify_body(entry.first, {entry.second})) {
+      UtilityFunctions::push_error("Lidar could not register a robot body in its Jolt space");
+      close();
+      return {};
     }
   }
   TypedArray<Dictionary> scans;

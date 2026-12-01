@@ -22,6 +22,17 @@ and native destruction release RIDs and shape references. The coordinate basis
 is supplied by `sim/bridge/frames.gd` and applied by `sim/bridge/native_frames.hpp`;
 the native code does not define another axis mapping.
 
+Lidar groups large maps by 8 m planar tiles, with up to 64 box shapes per
+static body. Boxes larger than a tile use their own body to keep broad-phase
+bounds local. Boxes above, below, and crossing the scan plane use separate
+batches. Maps of up to 512 boxes use single-box bodies when they fit the
+configured capacity. Robot query proxies have separate bodies so each robot
+can exclude itself. The capacity check reads
+`physics/jolt_physics_3d/limits/max_bodies` and budgets for static batches,
+configured robots, and the space's default area. Configuration queries each
+installed shape in Jolt to verify that it is visible before exposing the space
+to scans.
+
 `native/src/collision.cpp` implements swept robot collision checks in portable
 C++17 without Godot types: conservative advancement along each robot's arc from
 `kinematics.cpp`, against a uniform-grid index of body-height map boxes and
