@@ -4,6 +4,8 @@
 #include <limits>
 #include <queue>
 #include <tuple>
+#include <unordered_set>
+#include <unordered_map>
 
 namespace cadence {
 namespace {
@@ -137,6 +139,22 @@ Point solve(const std::vector<Plane> &planes, Point preferred, double speed) {
 }
 
 struct PedestrianMap {
+  std::shared_ptr<const PedestrianMap> base;
+  const PedestrianMap &grid() const { return base ? *base : *this; }
+  static constexpr int TILE = 8;
+  int tile(int index) const { return index/columns/TILE*columns + index%columns/TILE; }
+  std::unordered_set<int> near_doors;
+  // A memo belongs to one immutable door pose, including across episode forks.
+  mutable std::unordered_map<int,bool> door_edges;
+  bool edge_clear(int index, int next, int direction) const {
+    if (!base || !near_doors.count(tile(index))) return true;
+    const int key = index*8 + direction;
+    auto entry = door_edges.find(key);
+    if (entry != door_edges.end()) return entry->second;
+    const bool allowed = segment(cell(index),cell(next));
+    door_edges.emplace(key,allowed);
+    return allowed;
+  }
   PedestrianConfig config;
   StaticGeometry geometry;
   Point origin;
@@ -188,7 +206,7 @@ struct PedestrianMap {
   bool segment(Point a, Point b) const {
     return clear(a) && clear(b) && safe_time(a, b - a, 1.0) == 1.0;
   }
-  int anchor(Point point) const {
+  int anchor(Point point, bool exit = false) const {
     const int column = static_cast<int>(std::round((point.x - origin.x) / GRID));
     const int row = static_cast<int>(std::round((point.y - origin.y) / GRID));
     int best = -1;
@@ -201,7 +219,8 @@ struct PedestrianMap {
         }
         const int index = y * columns + x;
         const double distance = length(cell(index) - point);
-        if (free[index] && distance < nearest && segment(point, cell(index))) {
+        if (grid().free[index] && distance < nearest && (exit
+            ? clear(cell(index)) && safe_time(point,cell(index)-point,1)==1 : segment(point, cell(index)))) {
           best = index;
           nearest = distance;
         }
@@ -210,6 +229,15 @@ struct PedestrianMap {
     return best;
   }
   std::vector<Point> route(Point start, Point goal) const {
+    if (base && !clear(goal)) return {};
+    // A closing threshold can appear under an agent. Allow a separating exit.
+    if (base && !clear(start)) {
+      const int exit = anchor(start,true);
+      if (exit < 0) return {};
+      auto path = route(cell(exit),goal);
+      if (!path.empty()) path.insert(path.begin(),cell(exit));
+      return path;
+    }
     if (segment(start, goal)) {
       return {goal};
     }
@@ -219,8 +247,8 @@ struct PedestrianMap {
     }
     using Entry = std::tuple<double, double, int>;
     std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
-    std::vector<double> cost(free.size(), INF);
-    std::vector<int> parent(free.size(), -1);
+    std::vector<double> cost(grid().free.size(), INF);
+    std::vector<int> parent(grid().free.size(), -1);
     cost[source] = 0;
     open.emplace(length(cell(source) - goal), 0, source);
     constexpr int dx[] = {1, 0, -1, 0, 1, -1, -1, 1};
@@ -254,12 +282,13 @@ struct PedestrianMap {
         return simplified;
       }
       for (int direction = 0; direction < 8; ++direction) {
-        if (!(edges[index] & (1 << direction))) {
+        if (!(grid().edges[index] & (1 << direction))) {
           continue;
         }
         const int next = index + dy[direction] * columns + dx[direction];
         const double candidate = travelled + (direction < 4 ? GRID : GRID * std::sqrt(2.0));
         if (candidate < cost[next]) {
+          if (!edge_clear(index,next,direction)) continue;
           cost[next] = candidate;
           parent[next] = index;
           open.emplace(candidate + length(cell(next) - goal), candidate, next);
@@ -289,6 +318,7 @@ double leg_speed_bound(const LegMotion &leg, double dt) {
 bool PedestrianSimulation::configure(const PedestrianConfig &config, std::string &error) {
   auto map = std::make_shared<PedestrianMap>();
   map->config = config;
+  map->config.boxes.clear();
   map->geometry = StaticGeometry(config.boxes);
   if (config.count == 0) {
     map_ = std::move(map);
@@ -359,6 +389,56 @@ bool PedestrianSimulation::configure(const PedestrianConfig &config, std::string
   agents.clear();
   return true;
 }
+void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, bool opened) {
+  if (!map_->config.count || boxes.empty()) return;
+  auto next = std::make_shared<PedestrianMap>();
+  next->base = map_->base ? map_->base : map_;
+  next->config = map_->config;
+  next->columns = map_->columns;
+  next->rows = map_->rows;
+  next->origin = map_->origin;
+  next->geometry = StaticGeometry(boxes);
+  next->geometry.overlay(next->base->geometry);
+  // Only edges near doors need a live clearance check. Static cells stay shared.
+  for (const auto &box : boxes) {
+    const double reach = std::hypot(box.half_x,box.half_y)+CLEARANCE+2*GRID;
+    const auto index = [](double v, double origin, int size) {
+      return int(std::clamp((v-origin)/GRID,0.0,double(size-1))) / PedestrianMap::TILE;
+    };
+    for (int y=index(box.y-reach,next->origin.y,next->rows); y<=index(box.y+reach,next->origin.y,next->rows); ++y) {
+      for (int x=index(box.x-reach,next->origin.x,next->columns); x<=index(box.x+reach,next->origin.x,next->columns); ++x)
+        next->near_doors.insert(y*next->columns+x);
+    }
+  }
+  map_ = std::move(next);
+  if (reset) return;
+  PedestrianMap moving;
+  moving.geometry = StaticGeometry(boxes);
+  for (Pedestrian &p : agents) {
+    bool replan = p.route.empty() || !moving.clear(map_->config.goals[p.goal]);
+    Point previous = p.position;
+    for (size_t i=p.waypoint; !replan && i<p.route.size(); ++i) {
+      replan = !moving.segment(previous,p.route[i]);
+      previous = p.route[i];
+    }
+    if (!replan && (!opened || p.waypoint+1>=p.route.size())) continue;
+    auto path = map_->route(p.position,map_->config.goals[p.goal]);
+    if (!replan) {
+      double distance = 0;
+      previous = p.position;
+      for (Point waypoint : path) {
+        distance += length(waypoint-previous);
+        previous = waypoint;
+      }
+      if (path.empty() || distance >= remaining_distance(p)-GRID) continue;
+    }
+    p.route = std::move(path);
+    p.waypoint = 0;
+    if (p.route.empty()) choose_goal(p,true);
+    p.progress_remaining = remaining_distance(p);
+  }
+}
+
 bool PedestrianSimulation::choose_goal(Pedestrian &agent, bool different) const {
   const auto &goals = map_->config.goals;
   const std::size_t first = static_cast<std::size_t>(random(agent) * goals.size());

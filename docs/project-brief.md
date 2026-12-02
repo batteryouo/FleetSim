@@ -175,7 +175,8 @@ Each milestone is complete only when its acceptance test runs headless and passe
 4. **Bridge and lockstep**: Python client with `step()`. Test: two runs with the same seed produce identical trajectories.
 5. **Multi-robot and collisions**: several robots with World-side swept collision checks. Test: a high-speed head-on approach is always detected as a collision.
 6. **Pedestrians**: seeded pedestrian agents. Test: same seed reproduces identical pedestrian trajectories.
-7. **PettingZoo wrapper**: environment usable by standard multi-agent training code. Test: the PettingZoo API compliance check passes.
+7. **PettingZoo wrapper (deferred)**. The planned acceptance check is PettingZoo Parallel API compliance.
+8. **Simulation doors**. Test commanded swing and sliding leaves against robot sweeps, lidar, seeded pedestrian routes and blocked motion.
 8. **Visual assets (optional)**: Blender-generated glTF for visualization and camera-based work.
 
 The World should support saving viewport screenshots in headless mode, so results can be inspected without opening the editor.
@@ -240,9 +241,14 @@ and swept body guards drive walking, goal pauses, and configurable robot
 avoidance. Two animated leg discs participate in continuous robot collision
 and snapshot-based lidar. Same-seed pedestrian replies replay bit-identically
 across processes; optional ground truth is disabled by default.
+Milestone 7 is deferred. Milestone 8 adds compiled map v2 and protocol v4.
+The World owns physical door states and validates motion after each substep.
+Python chooses initial layouts, commands and access policy.
 Stage 2, noise, and multi-node operation remain outside this implementation.
 
 ## Decisions
+
+- Door timing and obstruction are deterministic World physics. Permission, ownership and queues belong to upper-level logic. Validation assumes open portals.
 
 - Training paradigm: Python-native reinforcement learning first, through the PettingZoo wrapper planned for Milestone 7. ROS 2 / Nav2 is not in the loop; the protocol stays extensible for a later adapter.
 - Transport and serialization: ZeroMQ and MessagePack, kept separate from the World logic (`docs/protocol.md`).

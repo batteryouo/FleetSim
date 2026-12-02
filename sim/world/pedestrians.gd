@@ -13,6 +13,10 @@ func reset(seed: int, robots: PackedFloat64Array) -> bool:
   return implementation.call("reset", seed, robots)
 func advance(robots: PackedFloat64Array, active: PackedByteArray, dt: float) -> PackedFloat64Array:
   return implementation.call("advance", robots, active, dt)
+func reset_doors(doors: RefCounted) -> void:
+  implementation.call("reset_doors", doors)
+func advance_doors(doors: RefCounted, robots: PackedFloat64Array, active: PackedByteArray, dt: float) -> bool:
+  return implementation.call("advance_doors", doors, robots, active, dt)
 func legs() -> PackedFloat64Array:
   return implementation.call("legs")
 func observation() -> Dictionary:

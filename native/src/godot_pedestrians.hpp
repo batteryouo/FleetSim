@@ -1,5 +1,6 @@
 #pragma once
 #include "pedestrians.hpp"
+#include "godot_doors.hpp"
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
@@ -19,6 +20,9 @@ public:
   godot::Ref<CadencePedestrians> fork() const;
   bool reset(int64_t seed, const godot::PackedFloat64Array &robots);
   godot::PackedFloat64Array advance(const godot::PackedFloat64Array &robots,
+    const godot::PackedByteArray &active, double dt);
+  void reset_doors(const godot::Ref<CadenceDoors> &doors);
+  bool advance_doors(const godot::Ref<CadenceDoors> &doors, const godot::PackedFloat64Array &robots,
     const godot::PackedByteArray &active, double dt);
   godot::PackedFloat64Array legs() const;
   godot::Dictionary observation() const;

@@ -36,13 +36,16 @@ class StaticGeometry {
 public:
   StaticGeometry() = default;
   explicit StaticGeometry(std::vector<Box> boxes);
-  bool empty() const { return boxes_.empty(); }
+  // An episode overlay borrows the immutable permanent geometry from its owner.
+  void overlay(const StaticGeometry &base) { base_ = &base; }
+  bool empty() const { return boxes_.empty() && (!base_ || base_->empty()); }
   // Writes the indices of boxes whose bounds may lie within `reach` of (x, y).
   void candidates(double x, double y, double reach, std::vector<std::size_t> &output) const;
   // Returns the distance from (x, y) to box `index` and writes the unit direction from the box
   // towards the point, or zero inside the box.
   double distance(double x, double y, std::size_t index, double &gx, double &gy) const;
 private:
+  const StaticGeometry *base_ = nullptr;
   std::vector<Box> boxes_;
   std::vector<double> min_x_, min_y_, max_x_, max_y_;
   std::vector<std::vector<std::size_t>> cells_;

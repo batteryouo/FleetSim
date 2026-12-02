@@ -33,6 +33,7 @@ class PedestrianSimulation {
   bool choose_goal(Pedestrian &pedestrian, bool different = false) const;
 public:
   std::vector<Pedestrian> agents;
+  void set_doors(const std::vector<Box> &boxes, bool reset, bool opened);
   bool configure(const PedestrianConfig &config, std::string &error);
   bool reset(std::uint64_t seed, const double *robots, std::size_t count, const Disc &disc, std::string &error);
   std::vector<LegMotion> advance(const double *robots, const std::uint8_t *active, std::size_t count,

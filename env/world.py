@@ -130,19 +130,23 @@ class World:
       "configure", map=map_data, robot_specs={robot_spec["id"]: robot_spec}, robots=robots,
       physics_dt=float(physics_dt), physics_steps_per_control=steps, **options))
     return reply
-  def reset(self, seed: int, poses: dict) -> protocol.Observation:
+  def reset(self, seed: int, poses: dict, doors: protocol.DoorLayout | None = None) -> protocol.Observation:
     """Starts an episode with zero velocities; `poses` maps every robot id to (x, y, yaw)."""
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= protocol.MAX_SEED:
       raise ValueError("seed must be an integer in [0, 2**63 - 1]")
     message = protocol.request("reset", seed=seed, poses=self._per_robot(poses, 3, "pose", self._robots))
+    if doors is not None:
+      message["doors"] = doors
     return protocol.observation(self.request(message))
-  def step(self, actions: dict) -> protocol.Observation:
+  def step(self, actions: dict, doors: protocol.DoorCommands | None = None) -> protocol.Observation:
     """Advances one control period; `actions` maps every active robot id to (v, w)."""
     if self._step is None:
       raise RuntimeError("Reset the World before stepping")
     if not self._active:
       raise RuntimeError("Every robot has terminated; reset the World")
     message = protocol.request("step", step=self._step, actions=self._per_robot(actions, 2, "action", self._active))
+    if doors is not None:
+      message["doors"] = doors
     return protocol.observation(self.request(message))
   def close(self) -> None:
     """Asks the World to exit, closes the transport, and stops a launched process."""

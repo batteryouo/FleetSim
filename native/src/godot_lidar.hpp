@@ -1,4 +1,5 @@
 #pragma once
+#include "godot_doors.hpp"
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/shape3d.hpp>
 #include <godot_cpp/variant/basis.hpp>
@@ -16,6 +17,8 @@ class CadenceLidar : public godot::RefCounted {
   godot::RID space_;
   godot::Dictionary robots_;
   std::vector<godot::RID> walls_;
+  godot::Ref<CadenceDoors> doors_;
+  size_t first_leaf_ = 0;
   std::vector<godot::Ref<godot::Shape3D>> shapes_;
   godot::Ref<godot::Shape3D> robot_shape_;
   std::vector<double> cosines_, sines_;

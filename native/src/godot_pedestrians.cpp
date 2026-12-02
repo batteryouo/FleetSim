@@ -30,7 +30,20 @@ bool finite(const PackedFloat64Array &values) {
 }
 String identifier(std::size_t index) { return "pedestrian_" + String::num_uint64(index); }
 }
+void CadencePedestrians::reset_doors(const Ref<CadenceDoors> &doors) {
+  if (configured_ && doors.is_valid()) simulation_.set_doors(doors->obstacles(),true,false);
+}
+bool CadencePedestrians::advance_doors(const Ref<CadenceDoors> &doors, const PackedFloat64Array &robots,
+    const PackedByteArray &active, double dt) {
+  bool opened = false;
+  if (!configured_ || doors.is_null() || robots.size()!=3*active.size() || !std::isfinite(dt) || dt<=0
+      || !doors->advance(robots,active,disc_,simulation_,dt,opened)) return false;
+  simulation_.set_doors(doors->obstacles(),false,opened);
+  return true;
+}
 void CadencePedestrians::_bind_methods() {
+  ClassDB::bind_method(D_METHOD("reset_doors","doors"), &CadencePedestrians::reset_doors);
+  ClassDB::bind_method(D_METHOD("advance_doors","doors","robots","active","dt"), &CadencePedestrians::advance_doors);
   ClassDB::bind_method(D_METHOD("configure", "map", "robot", "options"), &CadencePedestrians::configure);
   ClassDB::bind_method(D_METHOD("fork"), &CadencePedestrians::fork);
   ClassDB::bind_method(D_METHOD("reset", "seed", "robots"), &CadencePedestrians::reset);

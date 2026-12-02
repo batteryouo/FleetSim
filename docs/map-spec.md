@@ -1,9 +1,10 @@
-# Map spec v1
+# Map spec (source v1, compiled v2)
 
 ## Source and compiled contracts
 
-Source YAML and compiled JSON both require integer version 1. Version 0 is
-rejected; there is no compatibility mode. Units are meters and radians in REP-103.
+Source YAML uses integer version 1. The compiler emits version 2 JSON.
+World and the static loader also accept version 1 JSON. Its openings have
+no moving leaves. Units are meters and radians in REP-103.
 IDs match `^[A-Za-z][A-Za-z0-9_]*$`. Unknown fields, missing required fields,
 duplicate YAML keys, non-finite numbers, invalid heights, and duplicate output
 IDs fail compilation before any output file is written.
@@ -15,7 +16,7 @@ or obstacles supply geometry). Optional blocks are `room_rows`, `doors`,
 At least one compiled primitive is required. See `spec/map.schema.yaml` for the
 machine-readable contract and `spec/maps/synthetic_ward.yaml` for a full example.
 
-Compiled output contains only `version: 1`, `id`, `frame: rep103`, `primitives`,
+Compiled output contains only `version: 2`, `id`, `frame: rep103`, `primitives`,
 and `annotations`. Each primitive is a box with `id`, `type: box`, two-component
 `center`, positive two-component `size`, `yaw`, `z_min`, and `z_max`.
 Height endpoints are copied without arithmetic and are authoritative.
@@ -40,8 +41,8 @@ rejects non-boolean values. It is metadata and does not alter physics or sensing
 An explicit source door has `id`, `room`, `wall`, `offset`, `width`, and
 `nav_point`. The owning `room` must name a point annotation. `offset` is a signed
 distance along the wall's local x axis from its center; `width` is positive.
-Doors cut through the entire wall thickness and height; no lintel or leaf is
-created. For walls whose long dimension is local y, author the doorway wall with
+Doors cut through the entire wall thickness and height. Moving leaves are optional.
+For walls whose long dimension is local y, author the doorway wall with
 length along local x and rotate its yaw accordingly.
 
 For a wall of length L, each door occupies `[offset-width/2, offset+width/2]`.
@@ -60,6 +61,50 @@ used for subtraction, so declared width and gap geometry share one source.
 
 Example: a 10 m wall centered at zero with a 2 m door at offset 1 leaves
 segments `[-5, 0]` and `[2, 5]`, centered at -2.5 and 3.5, of lengths 5 and 3.
+
+## Moving leaves
+
+An explicit door can specify `kind` and a `leaves` list together. The opening
+centre and yaw still come from the owning wall and offset. Here is a leaf for an
+opening 2 m wide at the origin along +y.
+
+```yaml
+kind: single_swing
+default_state: closed
+open_seconds: 1.0
+close_seconds: 1.0
+leaves:
+  - hinge: [0, -0.97]
+    width: 1.94
+    closed_yaw: 1.5707963267948966
+    open_yaw: 0
+    swing: -1
+```
+
+All coordinates are absolute map coordinates. The hinge is the midpoint of the
+short edge and yaw points from there to the free end. Swing +1 is counterclockwise,
+-1 clockwise, with a directed turn up to pi. `double_swing` requires two equal
+widths (difference below 1 mm), `unequal_double` two different widths.
+For `sliding`, one or two leaves use `hinge` for the track start and
+`slide_offset: [dx, dy]` for the full translation along the opening. Omit
+`open_yaw` and `swing`. Park the panels outside the opening.
+
+Constants in `assets/doors.py` set thickness to 0.04 m, height above the floor
+to 2.1 m, default travel times to 1 s each and default state to closed. Times
+must be positive. Closed panels span the opening with at most 5 cm gaps at
+jambs or between leaves. Hardware may be offset up to 30 cm normal to the
+opening. Author the actual panel widths and hinge offsets with room for
+thickness at the jamb. The compiler does not shorten panels or carve pockets.
+
+The compiler checks every height-overlapping permanent box, including catalog
+obstacles. Separating axes with a corner-arc bound certify clearance across an
+interval. Unresolved intervals subdivide to a micrometre of corner travel.
+Contact or ambiguous clearance fails compilation with the door ID. The v2
+annotation keeps `kind: door` and adds `motion` with kind, dimensions,
+timings, default state and leaves normalized to signed `turn` and
+`slide_offset`. World collision and sensing use the same interpolation.
+Connectivity and clear-width validation use the permanent cut openings only,
+regardless of the default state. Doors without motion are permanently open.
 
 ## Room rows
 
@@ -208,7 +253,7 @@ Run modules from the repository root. Default compile output is
 `sim/generated/<id>.json`; `--output` overrides it. Missing/invalid input exits
 nonzero without overwriting an existing output. Generated JSON is never hand-edited.
 
-The Jolt world loader validates v1 primitive geometry and all three annotation
+The Jolt world loader validates v1/v2 primitive geometry and all three annotation
 kinds, duplicate IDs, and door ownership before creating any nodes. Annotations
 create no nodes; `get_annotations()` returns a deep copy. Physics boxes use
 `WALL_LAYER = 1`. Height-to-box conversion happens only at construction. Coordinate

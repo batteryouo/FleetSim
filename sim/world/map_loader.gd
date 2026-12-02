@@ -27,7 +27,7 @@ func load_map(path: String) -> Error:
     return ERR_PARSE_ERROR
   var data = parser.data
   if not _valid_map(data):
-    push_error("Expected a compiled v1 REP-103 map with box primitives and valid annotations")
+    push_error("Expected a compiled v1/v2 REP-103 map with box primitives and valid annotations")
     return ERR_INVALID_DATA
   for primitive in data["primitives"]:
     var body := StaticBody3D.new()
@@ -55,7 +55,7 @@ func load_map(path: String) -> Error:
 func _valid_map(data: Variant) -> bool:
   if not data is Dictionary:
     return false
-  if data.get("version") != 1 or data.get("frame") != "rep103":
+  if (data.get("version") != 1 and data.get("version") != 2) or data.get("frame") != "rep103":
     return false
   if not data.get("id") is String or not data.get("primitives") is Array:
     return false
@@ -88,6 +88,8 @@ func _valid_map(data: Variant) -> bool:
   for annotation in data["annotations"]:
     if not _valid_annotation(annotation) or ids.has(annotation["id"]):
       return false
+    if annotation.has("motion") and data.version != 2:
+      return false
     ids[annotation["id"]] = true
     if annotation["kind"] == "point":
       rooms[annotation["id"]] = true
@@ -110,6 +112,10 @@ func _valid_annotation(value: Variant) -> bool:
         return false
     "door":
       keys = ["id", "kind", "room", "center", "width", "yaw", "nav_point"]
+      if value.has("motion"):
+        if not _valid_motion(value.motion):
+          return false
+        keys.append("motion")
       if not value.get("room") is String or _id_pattern.search(value["room"]) == null or not _vector2_array(value.get("center")) or not _vector2_array(value.get("nav_point")):
         return false
       if not _finite_number(value.get("width")) or value["width"] <= 0 or not _finite_number(value.get("yaw")):
@@ -123,6 +129,26 @@ func _valid_annotation(value: Variant) -> bool:
     _:
       return false
   return value.size() == keys.size()
+
+func _valid_motion(motion: Variant) -> bool:
+  if not motion is Dictionary or not motion.get("leaves") is Array:
+    return false
+  if motion.get("default_state") not in ["open", "closed"]:
+    return false
+  var counts := {"single_swing": [1], "double_swing": [2], "unequal_double": [2], "sliding": [1, 2]}
+  if motion.leaves.size() not in counts.get(motion.get("kind"), []):
+    return false
+  for key in ["thickness", "height", "open_seconds", "close_seconds"]:
+    if not _finite_number(motion.get(key)) or motion[key] <= 0:
+      return false
+  for leaf in motion.leaves:
+    if not leaf is Dictionary or not _vector2_array(leaf.get("hinge")) or not _vector2_array(leaf.get("slide_offset")):
+      return false
+    if not _finite_number(leaf.get("closed_yaw")) or not _finite_number(leaf.get("turn")):
+      return false
+    if not _finite_number(leaf.get("width")) or leaf.width <= 0:
+      return false
+  return true
 
 func _vector2_array(value: Variant) -> bool:
   if not value is Array or value.size() != 2:

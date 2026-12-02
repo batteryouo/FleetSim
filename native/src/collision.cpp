@@ -154,6 +154,9 @@ StaticGeometry::StaticGeometry(std::vector<Box> boxes) : boxes_(std::move(boxes)
 }
 void StaticGeometry::candidates(double x, double y, double reach, std::vector<std::size_t> &output) const {
   output.clear();
+  if (base_) base_->candidates(x, y, reach, output);
+  const size_t offset = base_ ? base_->boxes_.size() : 0;
+  const size_t first = output.size();
   if (boxes_.empty()) {
     return;
   }
@@ -178,14 +181,18 @@ void StaticGeometry::candidates(double x, double y, double reach, std::vector<st
         stamps_[index] = stamp_;
         if (min_x_[index] <= x + reach && max_x_[index] >= x - reach
             && min_y_[index] <= y + reach && max_y_[index] >= y - reach) {
-          output.push_back(index);
+          output.push_back(index + offset);
         }
       }
     }
   }
-  std::sort(output.begin(), output.end());
+  std::sort(output.begin() + first, output.end());
 }
 double StaticGeometry::distance(double x, double y, std::size_t index, double &gx, double &gy) const {
+  if (base_) {
+    if (index < base_->boxes_.size()) return base_->distance(x,y,index,gx,gy);
+    index -= base_->boxes_.size();
+  }
   const Box &box = boxes_[index];
   const double dx = x - box.x, dy = y - box.y;
   const double u = box.cos_yaw * dx + box.sin_yaw * dy, v = -box.sin_yaw * dx + box.cos_yaw * dy;

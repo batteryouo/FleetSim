@@ -3,7 +3,7 @@ extends RefCounted
 ##
 ## `contacts(states)` lists current contacts; `sweep(...)` advances one physics step and stops
 ## robots at their first contact, also reporting `evaluations`, the number of separation checks. Contacts are `{robot, with, other, time}`, where `with` is "map"
-## (primitive id), "robot" (robot index), or "pedestrian" (pedestrian id).
+## (primitive id), "door" (door id), "robot" (robot index), or "pedestrian" (pedestrian id).
 
 const EXTENSION_PATH := "res://native/cadence.gdextension"
 var _implementation: RefCounted
@@ -23,6 +23,9 @@ func configure(compiled_map: Dictionary, robot_spec: Dictionary) -> Error:
   if status == OK:
     _implementation = implementation
   return status
+
+func set_doors(doors: RefCounted) -> void:
+  _implementation.call("set_doors", doors)
 
 func contacts(states: PackedFloat64Array) -> Array:
   return _implementation.call("contacts", states)

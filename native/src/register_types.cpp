@@ -1,4 +1,5 @@
 #include "godot_collision.hpp"
+#include "godot_doors.hpp"
 #include "godot_kinematics.hpp"
 #include "godot_lidar.hpp"
 #include "godot_pedestrians.hpp"
@@ -9,6 +10,7 @@ namespace {
 void initialize(godot::ModuleInitializationLevel level) {
   if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
     godot::ClassDB::register_class<cadence::CadenceKinematics>();
+    godot::ClassDB::register_class<cadence::CadenceDoors>();
     godot::ClassDB::register_class<cadence::CadenceLidar>();
     godot::ClassDB::register_class<cadence::CadenceCollision>();
     godot::ClassDB::register_class<cadence::CadencePedestrians>();

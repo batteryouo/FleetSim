@@ -67,7 +67,7 @@ $env:GODOT_BIN = 'C:\path\to\Godot_v4.7.1-stable_win64_console.exe'
 On other machines, set `GODOT_BIN` to the local executable or put `godot` / `godot4`
 on `PATH`. Tests fail if Godot is unavailable; they do not skip the acceptance test.
 
-## Map v1 compile, validate, and preview
+## Map compilation, validation and preview
 
 Install requirements.txt, which pins Shapely 2.1.2 for validation tooling only.
 The map compiler does not import Shapely. The Arch validation record must be
@@ -84,7 +84,7 @@ Matplotlib is needed only for PNG previews. Missing local reference images are
 reported and skipped; compile and validation do not depend on them. The synthetic
 map exercises rows, subtractive doors, compound obstacles, annotation kinds,
 spawn zones, and spec-derived configuration-space validation. See
-[map spec v1](docs/map-spec.md) for defaults and the clear-width definition.
+[map spec](docs/map-spec.md) for defaults and the clear-width definition.
 
 ## Compile and test
 
@@ -186,7 +186,11 @@ default goals and small spawn zone cannot fit 20 bodies. It writes raw samples
 under `tmp/benchmarks/`; this headless executable measurement is separate from
 the exported-release M3 throughput qualification.
 
-See [World protocol v3](docs/protocol.md) for messages, collisions, errors, and a
+Milestone 8 adds World-owned door leaves. Compare bare, open and cycling doors
+with `python -m tools.benchmark_m8`. The benchmark reports median and 5th/95th
+percentile round trips and flags median overhead above 20%.
+
+See [World protocol v4](docs/protocol.md) for messages, collisions, errors, and a
 Python example.
 
 To run only the headless ray check against the generated map:
@@ -206,7 +210,7 @@ world with a simple overhead camera:
 The overhead scene displays the Milestone 1 map. Milestone 2 provides the headless
 kinematics API without adding robot visual nodes.
 
-See [map spec v1](docs/map-spec.md) and [robot spec v1](docs/robot-spec.md) for the
+See [map spec](docs/map-spec.md) and [robot spec v1](docs/robot-spec.md) for the
 source and compiled contracts and
 [project brief](docs/project-brief.md) for architecture and later milestones.
 Local references and previews belong under ignored `tmp/`; never copy or commit

@@ -39,10 +39,19 @@ def compile_map(source: Path) -> dict:
   except yaml.YAMLError as error:
     raise ValueError(f"Invalid YAML: {error}") from error
   schema = yaml.safe_load(SCHEMA_PATH.read_text(encoding="utf-8"))
+  if isinstance(spec, dict) and isinstance(spec.get("doors"), list):
+    for door in spec["doors"]:
+      try:
+        _check_finite(door)
+      except ValueError as error:
+        raise ValueError(f"Door {door.get('id') if isinstance(door, dict) else door}: {error}") from error
   _check_finite(spec)
   error = next(Draft202012Validator(schema).iter_errors(spec), None)
   if error:
     location = ".".join(str(part) for part in error.absolute_path) or "map"
+    path = list(error.absolute_path)
+    if len(path) >= 2 and path[0] == "doors" and isinstance(spec["doors"][path[1]], dict):
+      location += f" ({spec['doors'][path[1]].get('id')})"
     raise ValueError(f"{location}: {error.message}")
   from assets.map_geometry import expand
   primitives, annotations = expand(spec)
@@ -63,7 +72,14 @@ def compile_map(source: Path) -> dict:
   ids = [item["id"] for item in primitives + annotations]
   if len(ids) != len(set(ids)):
     raise ValueError("Duplicate primitive or annotation id")
-  result = {"version": 1, "id": spec["id"], "frame": "rep103", "primitives": primitives, "annotations": annotations}
+  moving = {d["id"]: d for d in spec.get("doors", []) if "leaves" in d}
+  if moving:
+    from assets.doors import DoorCompiler
+    compiler = DoorCompiler(primitives)
+    for annotation in annotations:
+      if annotation["id"] in moving:
+        annotation["motion"] = compiler.compile(annotation, moving[annotation["id"]])
+  result = {"version": 2, "id": spec["id"], "frame": "rep103", "primitives": primitives, "annotations": annotations}
   _check_finite(result)
   return result
 def main() -> int:

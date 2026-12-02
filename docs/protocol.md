@@ -1,4 +1,4 @@
-# World protocol v3
+# World protocol v4
 
 The World (Godot) and its clients (Python) exchange MessagePack maps over a
 ZeroMQ request-reply connection. The World logic in `sim/world/runtime.gd` sees
@@ -22,7 +22,7 @@ client to another process or machine changes the endpoint, not the World.
 ## Encoding
 
 - Every message is one MessagePack map with string keys. Requests and replies
-  carry `protocol` (integer, `3`) and `type` (string).
+  carry `protocol` (integer, `4`) and `type` (string).
 - Floats are float64. Integers are signed 64-bit; larger values are malformed.
 - `ranges` is MessagePack bin: little-endian float64 values, one per beam.
   `+inf` and `-inf` keep their REP-117 meanings.
@@ -36,16 +36,16 @@ client to another process or machine changes the endpoint, not the World.
 | type | Fields | Reply |
 | --- | --- | --- |
 | `configure` | `map`, `robot_specs`, `robots`, `physics_dt`, `physics_steps_per_control`, optional `pedestrians` | `robots`, `physics_dt`, `physics_steps_per_control`, `control_period` |
-| `reset` | `seed`, `poses` | observation |
-| `step` | `step`, `actions` | observation |
+| `reset` | `seed`, `poses`, optional `doors` | observation |
+| `step` | `step`, `actions`, optional `doors` | observation |
 | `close` | none | none; the World then exits |
 
 `configure` fields:
 
-- `map`: a compiled version 1 map (the JSON object produced by `assets.build`).
+- `map`: a compiled version 2 or legacy version 1 REP-103 map.
 - `robot_specs`: spec name to compiled version 1 robot spec.
 - `robots`: ordered array of `{id, spec}`. IDs are unique identifiers matching
-  `^[A-Za-z][A-Za-z0-9_]*$`. Version 3 requires every robot to use the same spec
+  `^[A-Za-z][A-Za-z0-9_]*$`. Version 4 requires every robot to use the same spec
   (`unsupported` otherwise).
 - `physics_dt`: positive kinematics step in seconds.
 - `physics_steps_per_control`: positive integer. One control period is
@@ -58,7 +58,7 @@ client to another process or machine changes the endpoint, not the World.
   list spawns at goal nav_points. `avoid_robots` and `observe` are booleans,
   both false by default. Unknown pedestrian fields are rejected.
 
-When lidar cannot register all map shapes and robot bodies, or the required
+When lidar cannot register all map shapes, door leaves and robot bodies, or the required
 body count exceeds Jolt's configured limit, `configure` returns
 `invalid_argument` with a diagnostic. The previous configuration and episode
 remain usable.
@@ -100,7 +100,7 @@ The spec's `lidar.rate_hz` does not schedule scans.
 - `events`: collision events of this request in time order, then configured
   robot order. Each is `{type: "collision", robot, with, other, time}`: `with`
   is `"map"` with a compiled primitive ID in `other`, or `"robot"` with a robot
-  ID, or `"pedestrian"` with a pedestrian ID. `time` is the episode time of contact in seconds. A contact between two
+  ID, `"door"` with the owning door ID, or `"pedestrian"` with a pedestrian ID. `time` is the episode time of contact in seconds. A contact between two
   active robots yields one event for each.
 - `pedestrians`: included only when configured with `observe: true`. Maps IDs
   `pedestrian_0`, `pedestrian_1`, ... in numeric order to `{pose: [x, y, yaw],
@@ -108,6 +108,44 @@ The spec's `lidar.rate_hz` does not schedule scans.
   debugging/training information; lidar contains legs regardless of this flag.
 
 Poses and scans are ground truth; there is no noise.
+
+## Doors and substep order
+
+Both observations contain `doors`, a map in compiled annotation order. Each
+door with motion has `{state, fraction, blocked}`. States are `closed`,
+`opening`, `open`, `closing`. Fraction runs from 0 to 1. A blocked door
+retains its fraction and target. The flag describes the last physics substep.
+Version 1 maps and leafless openings add no entries.
+
+`reset(seed, poses, doors={"gate": "closed"})` accepts `open` or `closed`.
+Omitted IDs use the compiled default. Reset installs the poses before testing
+robot contacts or sampling pedestrian spawns. Robot contact with any parked
+panel rejects the reset. Sample random layouts on the Python side.
+
+`step(actions, doors={"gate": "open"})` accepts `open` or `close`. Omission
+keeps the target. Repeating a command is idempotent. A new command replaces
+the target even during obstruction. Invalid values, unknown IDs and leafless
+IDs return `invalid_argument` without changing the episode. Python exposes
+`observation.doors[id]` as a `DoorObservation`.
+
+1. Validate the request and set targets on a candidate state.
+2. For each substep, move pedestrians using the starting robot and door poses.
+   Integrate robots and sweep their arcs against stationary panels, permanent
+   obstacles, robots and moving legs. Freeze robots at their first contact.
+3. Advance each door by the substep duration divided by the configured full
+   travel time in the selected direction. Test the entire proposed sweep
+   against the resulting active offset robot discs and pedestrian bodies and
+   legs. If any leaf is obstructed, hold all leaves of that door. Retry on
+   the next substep. Inactive robots are excluded from this motion guard.
+4. Refresh collision and pedestrian obstacles when fractions change. A sparse
+   grid overlay blocks parked or moving panels and the threshold until the
+   fraction reaches 1. Pedestrians replan blocked routes, use their own seeded
+   goal selection if necessary, and reconsider detours when a portal opens.
+   An agent already at a newly blocked threshold can leave it.
+5. After all substeps, scan the final snapshot and commit the episode.
+   A standalone lidar uses the same `doors` map and reads only each fraction.
+   Each leaf reserves a Jolt body. Leaf ends include the 1 μm contact tolerance
+   in lidar to avoid numerical cracks between flush panels.
 
 ## Collisions
 
@@ -205,12 +243,12 @@ the configuration, episode, and step counter unchanged.
 | code | Meaning |
 | --- | --- |
 | `malformed` | The payload is not a decodable MessagePack map. |
-| `protocol_version` | `protocol` is missing or not 3. |
-| `unknown_type` | `type` is not a version 3 request. |
+| `protocol_version` | `protocol` is missing or not 4. |
+| `unknown_type` | `type` is not a version 4 request. |
 | `invalid_argument` | A field is missing, unknown, or invalid. |
 | `invalid_state` | `reset` before `configure`, `step` before `reset`, or `step` after every robot terminated. |
 | `step_mismatch` | `step` differs from the World's step index. |
-| `unsupported` | Valid but not supported in version 3, such as mixed robot specs. |
+| `unsupported` | Valid but not supported in version 4, such as mixed robot specs. |
 | `internal` | A World component failed; the World state is unchanged. |
 
 ## Determinism
@@ -249,7 +287,11 @@ World started elsewhere. Error replies raise `env.ProtocolError` with the code.
 `World.request` sends a raw protocol map; successful `configure`, `reset`, and
 `step` replies still update the client's robot IDs, active robots, and step index.
 
-## Not in version 3
+## Not in version 4
+
+Elevators, automatic triggers, pushing, door-to-door contact and World-driven
+visual animation are outside this version. Permissions, ownership and queues
+belong to Python. Pedestrians cannot command doors.
 
 There is one client per World, and robots of one spec. There are no partial
 robot observations, map blocks, async stepping, or noise. A multi-node
@@ -260,4 +302,5 @@ process-local data.
 Version 2 adds collisions to version 1: contact rejection in `reset`, actions
 for active robots only, `terminated`, and collision events.
 Version 3 adds optional seeded pedestrians, moving leg collision and lidar,
-and opt-in pedestrian ground truth. Versions 1 and 2 are rejected.
+and opt-in pedestrian ground truth. Version 4 adds door commands, collisions and
+state. Protocol versions 1 through 3 are rejected.

@@ -29,7 +29,7 @@ batches. Maps of up to 512 boxes use single-box bodies when they fit the
 configured capacity. Robot query proxies have separate bodies so each robot
 can exclude itself. The capacity check reads
 `physics/jolt_physics_3d/limits/max_bodies` and budgets for static batches,
-configured robots, and the space's default area. Configuration queries each
+configured robots, one body per moving leaf, and the default area. Configuration queries each
 installed shape in Jolt to verify that it is visible before exposing the space
 to scans.
 
@@ -47,6 +47,10 @@ is the thin wrapper. Episode forks share only immutable navigation data and copy
 all mutable agent state. The collision kernel also evaluates the continuous gait
 paths from this core; lidar receives explicit leg-center snapshots. The extension
 build includes these sources automatically through CMake.
+
+The portable panel geometry in `doors.hpp` is shared by collision, sensing
+and pedestrian navigation. `godot_doors.cpp` registers `CadenceDoors` for
+commands, episode forks, guarded motion and snapshot observations.
 
 All classes share the existing `cadence_kinematics` library name and descriptor,
 so build commands and deployment paths stay unchanged.

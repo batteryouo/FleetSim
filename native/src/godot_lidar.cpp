@@ -111,7 +111,13 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
   const Array primitives = map["primitives"];
   body_limit_ = ProjectSettings::get_singleton()->get_setting_with_override(JOLT_LIMIT);
   // Keep small maps on Jolt's single-box ray path when the space has room for them.
-  const bool batch = primitives.size() > SINGLE_BOX_MAP_LIMIT || primitives.size() + robot_ids.size() + 1 > body_limit_;
+  doors_.instantiate();
+  const String door_error = doors_->configure(map);
+  if (!door_error.is_empty()) return fail(ERR_INVALID_PARAMETER,door_error);
+  int64_t leaf_count = 0;
+  for (const Door &door : doors_->doors) leaf_count += door.leaves.size();
+  const bool batch = primitives.size() > SINGLE_BOX_MAP_LIMIT
+    || primitives.size() + leaf_count + robot_ids.size() + 1 > body_limit_;
   for (int64_t index = 0; index < primitives.size(); ++index) {
     if (primitives[index].get_type() != Variant::DICTIONARY) {
       return invalid();
@@ -136,6 +142,14 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
     const auto &tile = entry.second;
     for (std::size_t start = 0; start < tile.size(); start += SHAPES_PER_BODY) {
       batches.emplace_back(tile.begin() + start, tile.begin() + std::min(start + SHAPES_PER_BODY, tile.size()));
+    }
+  }
+  first_leaf_ = batches.size();
+  for (const Door &door : doors_->doors) {
+    for (const Leaf &leaf : door.leaves) {
+      const Box b = leaf.pose(0);
+      // Flush panel edges otherwise leave a numerical crack in single-precision ray queries.
+      batches.push_back({{b.x,b.y,leaf.width+2*CONTACT_TOLERANCE,leaf.thickness,leaf.yaw,0,leaf.height}});
     }
   }
   const int64_t required = static_cast<int64_t>(batches.size()) + robot_ids.size() + 1; // The default area uses a slot.
@@ -339,6 +353,28 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
     UtilityFunctions::push_error("Lidar must run in a physics-safe execution context");
     return {};
   }
+  if (!doors_->doors.empty()) {
+    if (snapshot.get("doors", {}).get_type() != Variant::DICTIONARY) return {};
+    const Dictionary states = snapshot["doors"];
+    size_t body = first_leaf_;
+    for (size_t i = 0; i < doors_->doors.size(); ++i) {
+      const Variant item = states.get(doors_->ids[i], {});
+      double fraction;
+      if (item.get_type() != Variant::DICTIONARY || !field(item,"fraction",fraction)
+          || fraction < 0 || fraction > 1) return {};
+      Door &door = doors_->doors[i];
+      if (door.fraction == fraction) {
+        body += door.leaves.size();
+        continue;
+      }
+      door.fraction = fraction;
+      for (const Leaf &leaf : door.leaves) {
+        const Box b = leaf.pose(fraction);
+        const auto pose = frames::wall_to_godot(frame_,b.x,b.y,leaf.height/2,leaf.yaw+fraction*leaf.turn);
+        server->body_set_state(walls_[body++],PhysicsServer3D::BODY_STATE_TRANSFORM,pose);
+      }
+    }
+  }
   const Array previous = robots_.keys();
   for (int64_t index = 0; index < previous.size(); ++index) {
     if (!seen.has(previous[index])) {
@@ -434,6 +470,7 @@ void CadenceLidar::close() {
     server->free_rid(bodies[index]);
   }
   walls_.clear();
+  doors_.unref();
   robots_.clear();
   shapes_.clear();
   robot_shape_.unref();
