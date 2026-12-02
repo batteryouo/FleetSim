@@ -1,5 +1,6 @@
 #include "godot_pedestrians.hpp"
 #include <cmath>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/array.hpp>
 
@@ -31,14 +32,20 @@ bool finite(const PackedFloat64Array &values) {
 String identifier(std::size_t index) { return "pedestrian_" + String::num_uint64(index); }
 }
 void CadencePedestrians::reset_doors(const Ref<CadenceDoors> &doors) {
-  if (configured_ && doors.is_valid()) simulation_.set_doors(doors->obstacles(),true,false);
+  if (configured_ && doors.is_valid()) {
+    std::vector<bool> passable;
+    for (const Door &door : doors->doors) passable.push_back(door.fraction == 1);
+    simulation_.set_doors(doors->obstacles(),true,false,passable);
+  }
 }
 bool CadencePedestrians::advance_doors(const Ref<CadenceDoors> &doors, const PackedFloat64Array &robots,
     const PackedByteArray &active, double dt) {
   bool opened = false;
   if (!configured_ || doors.is_null() || robots.size()!=3*active.size() || !std::isfinite(dt) || dt<=0
       || !doors->advance(robots,active,disc_,simulation_,dt,opened)) return false;
-  simulation_.set_doors(doors->obstacles(),false,opened);
+  std::vector<bool> passable;
+  for (const Door &door : doors->doors) passable.push_back(door.fraction == 1);
+  simulation_.set_doors(doors->obstacles(),false,opened,passable);
   return true;
 }
 void CadencePedestrians::_bind_methods() {
@@ -53,6 +60,8 @@ void CadencePedestrians::_bind_methods() {
   ClassDB::bind_method(D_METHOD("error"), &CadencePedestrians::error);
 }
 int CadencePedestrians::configure(const Dictionary &map, const Dictionary &robot, const Dictionary &options) {
+  const auto profile = OS::get_singleton()->get_environment("CADENCE_ROUTE_PROFILE").utf8();
+  routing_profile(profile.get_data());
   configured_ = false;
   const auto invalid = [&](const String &message) { error_ = message; return ERR_INVALID_PARAMETER; };
   const Array keys = options.keys();

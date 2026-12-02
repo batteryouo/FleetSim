@@ -6,8 +6,18 @@
 #include <tuple>
 #include <unordered_set>
 #include <unordered_map>
+#include <chrono>
+#include <cstdlib>
+#include <cstdio>
+#include <array>
+#include <set>
 
 namespace cadence {
+static std::FILE *profile_file = nullptr;
+void routing_profile(const char *path) {
+  if (profile_file) std::fclose(profile_file);
+  profile_file = path && *path ? std::fopen(path,"w") : nullptr;
+}
 namespace {
 constexpr double PI = 3.14159265358979323846;
 constexpr double GRID = 0.20;
@@ -144,16 +154,62 @@ struct PedestrianMap {
   static constexpr int TILE = 8;
   int tile(int index) const { return index/columns/TILE*columns + index%columns/TILE; }
   std::unordered_set<int> near_doors;
+  std::vector<Box> door_boxes;
+  std::shared_ptr<const PedestrianMap> door_map;
   // A memo belongs to one immutable door pose, including across episode forks.
-  mutable std::unordered_map<int,bool> door_edges;
+  mutable std::unordered_map<int,std::shared_ptr<std::unordered_map<int,bool>>> door_edges;
   bool edge_clear(int index, int next, int direction) const {
     if (!base || !near_doors.count(tile(index))) return true;
     const int key = index*8 + direction;
-    auto entry = door_edges.find(key);
-    if (entry != door_edges.end()) return entry->second;
-    const bool allowed = segment(cell(index),cell(next));
-    door_edges.emplace(key,allowed);
+    auto &cached = door_edges[tile(index)];
+    if (!cached) cached = std::make_shared<std::unordered_map<int,bool>>();
+    auto entry = cached->find(key);
+    if (entry != cached->end()) return entry->second;
+    const bool allowed = door_map->segment(cell(index),cell(next));
+    cached->emplace(key,allowed);
     return allowed;
+  }
+  std::vector<bool> passable;
+  std::shared_ptr<const std::vector<int>> components;
+  std::vector<int> goal_anchors;
+  void label_components() {
+    auto labels = std::make_shared<std::vector<int>>(grid().free.size(),-1);
+    std::vector<int> queue;
+    constexpr int dx[] = {1,0,-1,0,1,-1,-1,1};
+    constexpr int dy[] = {0,1,0,-1,1,1,-1,-1};
+    int label = 0;
+    for (size_t i=0; i<labels->size(); ++i) {
+      if (!grid().free[i] || (*labels)[i]>=0 || (door_map && !door_map->clear(cell(int(i))))) continue;
+      queue.clear();
+      queue.push_back(int(i));
+      (*labels)[i] = label;
+      for (size_t head=0; head<queue.size(); ++head) {
+        int at = queue[head];
+        for (int d=0; d<8; ++d) {
+          if (!(grid().edges[at] & (1<<d))) continue;
+          int next = at+dy[d]*columns+dx[d];
+          if ((*labels)[next]<0 && edge_clear(at,next,d)) {
+            (*labels)[next]=label;
+            queue.push_back(next);
+          }
+        }
+      }
+      ++label;
+    }
+    components = labels;
+    if (!base) {
+      goal_anchors.clear();
+      for (Point goal : config.goals) goal_anchors.push_back(anchor(goal));
+    } else {
+      goal_anchors = base->goal_anchors;
+      for (size_t i=0; i<config.goals.size(); ++i) {
+        const int at = goal_anchors[i];
+        if (at < 0 || !door_map->segment(config.goals[i],cell(at))) goal_anchors[i] = anchor(config.goals[i]);
+      }
+    }
+  }
+  bool connected(int a, int b) const {
+    return a>=0 && b>=0 && (*components)[a]>=0 && (*components)[a]==(*components)[b];
   }
   PedestrianConfig config;
   StaticGeometry geometry;
@@ -229,6 +285,18 @@ struct PedestrianMap {
     return best;
   }
   std::vector<Point> route(Point start, Point goal) const {
+    struct Profile {
+      bool enabled = profile_file != nullptr;
+      std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+      size_t expanded = 0, segments = 0;
+      ~Profile() {
+        if (enabled) {
+          std::fprintf(profile_file,"ROUTE %zu %zu %.6f\n",expanded,segments,
+          std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count());
+          std::fflush(profile_file);
+        }
+      }
+    } profile;
     if (base && !clear(goal)) return {};
     // A closing threshold can appear under an agent. Allow a separating exit.
     if (base && !clear(start)) {
@@ -242,7 +310,7 @@ struct PedestrianMap {
       return {goal};
     }
     const int source = anchor(start), target = anchor(goal);
-    if (source < 0 || target < 0) {
+    if (!connected(source,target)) {
       return {};
     }
     using Entry = std::tuple<double, double, int>;
@@ -260,6 +328,7 @@ struct PedestrianMap {
       if (travelled != cost[index]) {
         continue;
       }
+      ++profile.expanded;
       if (index == target) {
         std::vector<Point> reverse{goal};
         for (int current = target; current != -1; current = parent[current]) {
@@ -270,10 +339,13 @@ struct PedestrianMap {
         Point previous = start;
         for (std::size_t next = 0; next < reverse.size();) {
           std::size_t farthest = next;
-          for (std::size_t candidate = next + 1; candidate < reverse.size(); ++candidate) {
-            if (segment(previous, reverse[candidate])) {
-              farthest = candidate;
-            }
+          size_t stride = 1;
+          while (farthest + 1 < reverse.size()) {
+            const size_t candidate = std::min(reverse.size()-1,next+stride);
+            ++profile.segments;
+            if (!segment(previous,reverse[candidate])) break;
+            farthest = candidate;
+            stride *= 2;
           }
           simplified.push_back(reverse[farthest]);
           previous = reverse[farthest];
@@ -385,12 +457,14 @@ bool PedestrianSimulation::configure(const PedestrianConfig &config, std::string
       return false;
     }
   }
+  map->label_components();
   map_ = std::move(map);
   agents.clear();
   return true;
 }
-void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, bool opened) {
+void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, bool opened, const std::vector<bool> &passable) {
   if (!map_->config.count || boxes.empty()) return;
+  std::vector<Box> affected_boxes;
   auto next = std::make_shared<PedestrianMap>();
   next->base = map_->base ? map_->base : map_;
   next->config = map_->config;
@@ -398,6 +472,10 @@ void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, 
   next->rows = map_->rows;
   next->origin = map_->origin;
   next->geometry = StaticGeometry(boxes);
+  next->door_boxes = boxes;
+  auto door_map = std::make_shared<PedestrianMap>();
+  door_map->geometry = StaticGeometry(boxes);
+  next->door_map = door_map;
   next->geometry.overlay(next->base->geometry);
   // Only edges near doors need a live clearance check. Static cells stay shared.
   for (const auto &box : boxes) {
@@ -410,18 +488,60 @@ void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, 
         next->near_doors.insert(y*next->columns+x);
     }
   }
+  if (map_->base) {
+    std::unordered_set<int> changed_tiles;
+    auto key = [](const Box &a) {
+      return std::array<double,6>{a.x,a.y,a.half_x,a.half_y,a.cos_yaw,a.sin_yaw};
+    };
+    auto changed = [&](const std::vector<Box> &from, const std::vector<Box> &to) {
+      std::set<std::array<double,6>> other;
+      for (const Box &box : to) other.insert(key(box));
+      for (const Box &box : from) {
+        if (other.count(key(box))) continue;
+        affected_boxes.push_back(box);
+        const double reach = std::hypot(box.half_x,box.half_y)+CLEARANCE+2*GRID;
+        for (int y=std::max(0,int((box.y-reach-next->origin.y)/GRID)/PedestrianMap::TILE);
+             y<=std::min(next->rows-1,int((box.y+reach-next->origin.y)/GRID))/PedestrianMap::TILE; ++y) {
+          for (int x=std::max(0,int((box.x-reach-next->origin.x)/GRID)/PedestrianMap::TILE);
+               x<=std::min(next->columns-1,int((box.x+reach-next->origin.x)/GRID))/PedestrianMap::TILE; ++x)
+            changed_tiles.insert(y*next->columns+x);
+        }
+      }
+    };
+    changed(map_->door_boxes,boxes);
+    changed(boxes,map_->door_boxes);
+    for (const auto &entry : map_->door_edges) {
+      if (!changed_tiles.count(entry.first)) next->door_edges.insert(entry);
+    }
+  }
+  const bool topology = reset || map_->passable != passable;
+  next->passable = passable;
+  if (topology) next->label_components();
+  else {
+    next->components = map_->components;
+    next->goal_anchors = map_->goal_anchors;
+  }
   map_ = std::move(next);
   if (reset) return;
   PedestrianMap moving;
-  moving.geometry = StaticGeometry(boxes);
+  moving.geometry = StaticGeometry(std::move(affected_boxes));
   for (Pedestrian &p : agents) {
+    if (p.idle && !topology) continue;
     bool replan = p.route.empty() || !moving.clear(map_->config.goals[p.goal]);
     Point previous = p.position;
     for (size_t i=p.waypoint; !replan && i<p.route.size(); ++i) {
       replan = !moving.segment(previous,p.route[i]);
       previous = p.route[i];
     }
-    if (!replan && (!opened || p.waypoint+1>=p.route.size())) continue;
+    if (!replan) {
+      if (opened && p.waypoint+1<p.route.size() &&
+          length(map_->config.goals[p.goal]-p.position)<8 &&
+          map_->segment(p.position,map_->config.goals[p.goal])) {
+        p.route = {map_->config.goals[p.goal]};
+        p.waypoint = 0;
+      }
+      continue;
+    }
     auto path = map_->route(p.position,map_->config.goals[p.goal]);
     if (!replan) {
       double distance = 0;
@@ -435,16 +555,28 @@ void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, 
     p.route = std::move(path);
     p.waypoint = 0;
     if (p.route.empty()) choose_goal(p,true);
+    else p.idle = false;
     p.progress_remaining = remaining_distance(p);
   }
 }
 
 bool PedestrianSimulation::choose_goal(Pedestrian &agent, bool different) const {
   const auto &goals = map_->config.goals;
-  const std::size_t first = static_cast<std::size_t>(random(agent) * goals.size());
+  const int source = map_->anchor(agent.position,true);
+  std::vector<size_t> reachable;
+  for (size_t i=0; i<goals.size(); ++i) {
+    if (map_->connected(source,map_->goal_anchors[i]) && map_->clear(goals[i])) reachable.push_back(i);
+  }
+  if (reachable.empty()) {
+    agent.idle = true;
+    agent.route.clear();
+    agent.velocity = {};
+    return false;
+  }
+  const std::size_t first = static_cast<std::size_t>(random(agent) * reachable.size());
   for (bool allow_occupied : {false, true}) {
-    for (std::size_t offset = 0; offset < goals.size(); ++offset) {
-      const std::size_t next = (first + offset) % goals.size();
+    for (std::size_t offset = 0; offset < reachable.size(); ++offset) {
+      const std::size_t next = reachable[(first + offset) % reachable.size()];
       if (different && goals.size() > 1 && next == agent.goal) {
         continue;
       }
@@ -458,6 +590,7 @@ bool PedestrianSimulation::choose_goal(Pedestrian &agent, bool different) const 
       }
       auto route = map_->route(agent.position, goals[next]);
       if (!route.empty()) {
+        agent.idle = false;
         agent.goal = next;
         agent.route = std::move(route);
         agent.waypoint = 0;
@@ -467,6 +600,9 @@ bool PedestrianSimulation::choose_goal(Pedestrian &agent, bool different) const 
       }
     }
   }
+  agent.idle = true;
+  agent.route.clear();
+  agent.velocity = {};
   return false;
 }
 bool PedestrianSimulation::reset(std::uint64_t seed, const double *robots, std::size_t count,
@@ -496,7 +632,8 @@ bool PedestrianSimulation::reset(std::uint64_t seed, const double *robots, std::
       for (const Pedestrian &other : agents) {
         overlap |= length(agent.position - other.position) <= 2 * PEDESTRIAN_RADIUS + 0.002;
       }
-      if (!overlap && choose_goal(agent)) {
+      if (!overlap) {
+        choose_goal(agent);
         accepted = true;
         break;
       }
@@ -505,7 +642,7 @@ bool PedestrianSimulation::reset(std::uint64_t seed, const double *robots, std::
       error = "Cannot sample non-overlapping, routable pedestrian spawns in 4096 attempts per id";
       return false;
     }
-    agent.yaw = length(agent.route[0] - agent.position) > 0 ? std::atan2(agent.route[0].y - agent.position.y,
+    agent.yaw = !agent.route.empty() && length(agent.route[0] - agent.position) > 0 ? std::atan2(agent.route[0].y - agent.position.y,
       agent.route[0].x - agent.position.x) : 0;
     agents.push_back(std::move(agent));
   }
@@ -527,6 +664,7 @@ std::vector<LegMotion> PedestrianSimulation::advance(const double *robots, const
   std::vector<Point> velocities(agents.size());
   for (std::size_t i = 0; i < agents.size(); ++i) {
     Pedestrian &p = agents[i];
+    if (p.idle) continue;
     if (p.pause > 0) {
       p.pause = std::max(0.0, p.pause - dt);
       if (p.pause == 0) {
@@ -556,6 +694,7 @@ std::vector<LegMotion> PedestrianSimulation::advance(const double *robots, const
         p.stall_time = 0;
       }
     }
+    if (p.idle) continue;
     const Point target = p.route[p.waypoint] - p.position;
     Point preferred = unit(target) * std::min(p.speed, length(target) / dt);
     std::vector<Plane> planes;

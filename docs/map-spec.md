@@ -99,7 +99,14 @@ thickness at the jamb. The compiler does not shorten panels or carve pockets.
 The compiler checks every height-overlapping permanent box, including catalog
 obstacles. Separating axes with a corner-arc bound certify clearance across an
 interval. Unresolved intervals subdivide to a micrometre of corner travel.
-Contact or ambiguous clearance fails compilation with the door ID. The v2
+The named constants in `assets/doors.py` permit a drafted hinge to be within
+one panel thickness of its jamb. Only those jamb primitives may penetrate the
+12 cm square around that hinge. A parked panel may contact a parallel wall
+face by at most one panel thickness. The parked contact allowance is confined
+to the final panel footprint, extended by half its thickness at the two ends.
+Other penetrations fail. Numerical comparisons use 1 micrometre precision.
+An unresolved sweep exceeding 8,192 subdivision intervals fails conservatively.
+Rejections name the door ID. The v2
 annotation keeps `kind: door` and adds `motion` with kind, dimensions,
 timings, default state and leaves normalized to signed `turn` and
 `slide_offset`. World collision and sensing use the same interpolation.

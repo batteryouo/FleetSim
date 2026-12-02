@@ -52,6 +52,12 @@ The portable panel geometry in `doors.hpp` is shared by collision, sensing
 and pedestrian navigation. `godot_doors.cpp` registers `CadenceDoors` for
 commands, episode forks, guarded motion and snapshot observations.
 
+For routing diagnostics, set `CADENCE_ROUTE_PROFILE` to a writable file path.
+Each route call writes expanded-cell count, simplification visibility-query
+count and elapsed milliseconds. Configure starts a new file. Diagnostic time
+never affects simulation decisions or observations. Leave the variable unset
+for throughput measurements.
+
 All classes share the existing `cadence_kinematics` library name and descriptor,
 so build commands and deployment paths stay unchanged.
 

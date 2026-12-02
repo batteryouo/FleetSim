@@ -4,6 +4,7 @@
 #include <string>
 
 namespace cadence {
+void routing_profile(const char *path);
 constexpr double PEDESTRIAN_RADIUS = 0.25;
 constexpr double LEG_RADIUS = 0.06;
 constexpr double LEG_HEIGHT = 0.85;
@@ -23,6 +24,7 @@ struct Pedestrian {
   Point position, velocity;
   double yaw = 0, phase = 0, amplitude = 0, speed = 0, pause = 0, stall_time = 0, progress_remaining = 0;
   std::uint64_t random_key = 0, random_counter = 0;
+  bool idle = false;
   std::size_t goal = 0, waypoint = 0;
   std::vector<Point> route;
 };
@@ -33,7 +35,7 @@ class PedestrianSimulation {
   bool choose_goal(Pedestrian &pedestrian, bool different = false) const;
 public:
   std::vector<Pedestrian> agents;
-  void set_doors(const std::vector<Box> &boxes, bool reset, bool opened);
+  void set_doors(const std::vector<Box> &boxes, bool reset, bool opened, const std::vector<bool> &passable);
   bool configure(const PedestrianConfig &config, std::string &error);
   bool reset(std::uint64_t seed, const double *robots, std::size_t count, const Disc &disc, std::string &error);
   std::vector<LegMotion> advance(const double *robots, const std::uint8_t *active, std::size_t count,

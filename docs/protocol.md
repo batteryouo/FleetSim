@@ -142,6 +142,12 @@ IDs return `invalid_argument` without changing the episode. Python exposes
    fraction reaches 1. Pedestrians replan blocked routes, use their own seeded
    goal selection if necessary, and reconsider detours when a portal opens.
    An agent already at a newly blocked threshold can leave it.
+   Connected-component labels reject unreachable goal queries before A*.
+   Labels change only at reset or a fully-open/not-fully-open transition.
+   Static goal anchors are reused unless a door blocks their connection.
+   An agent without a reachable goal idles until a topology transition.
+   Existing routes remain valid after opening; a visible goal within 8 m
+   can replace a detour without another A* query.
 5. After all substeps, scan the final snapshot and commit the episode.
    A standalone lidar uses the same `doors` map and reads only each fraction.
    Each leaf reserves a Jolt body. Leaf ends include the 1 μm contact tolerance

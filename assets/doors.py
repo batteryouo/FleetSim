@@ -8,6 +8,38 @@ DEFAULT_STATE = "closed"
 MAX_JAMB_GAP = .05
 MAX_FACE_OFFSET = .30
 EPS = 1e-6
+HINGE_JAMB_RADIUS = .12
+HINGE_JAMB_DISTANCE = THICKNESS
+PARKED_CONTACT_DEPTH = THICKNESS
+MAX_SWEEP_INTERVALS = 8192
+
+def _clip(poly, axis, limit, inside=True):
+  result = []
+  for a, b in zip(poly, poly[1:]+poly[:1]):
+    da = a[0]*axis[0]+a[1]*axis[1]-limit
+    db = b[0]*axis[0]+b[1]*axis[1]-limit
+    ia, ib = (da <= 0, db <= 0) if inside else (da >= 0, db >= 0)
+    if ia:
+      result.append(a)
+    if ia != ib:
+      t = da/(da-db)
+      result.append((a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])))
+  return result
+
+def _outside(rect, pocket):
+  remaining = rect
+  result = []
+  for a, b in zip(pocket, pocket[1:]+pocket[:1]):
+    axis = (b[1]-a[1], a[0]-b[0])
+    limit = axis[0]*a[0]+axis[1]*a[1]
+    part = _clip(remaining, axis, limit, False)
+    area = abs(sum(a[0]*b[1]-a[1]*b[0] for a, b in zip(part, part[1:]+part[:1])))/2
+    if len(part) >= 3 and area > EPS*EPS:
+      result.append(part)
+    remaining = _clip(remaining, axis, limit)
+    if not remaining:
+      break
+  return result
 
 def _rectangle(x, y, angle, lo, hi, half):
   c, s = math.cos(angle), math.sin(angle)
@@ -25,7 +57,7 @@ def _bounds(points, margin=0):
 
 def _separated(first, last, obstacle, margin):
   # A separating projection certifies clearance for the entire corner hull.
-  edges = [(p[i], p[i+1]) for p in (first, last, obstacle) for i in (0, 1)]
+  edges = [(a, b) for p in (first, last, obstacle) for a, b in zip(p, p[1:]+p[:1])]
   edges.extend(zip(first, last))
   for (x, y), (u, v) in edges:
     nx, ny = y-v, u-x
@@ -46,18 +78,21 @@ class DoorCompiler:
         rect = _rectangle(*p["center"], p["yaw"], -w/2, w/2, h/2)
         self.walls.append((p["id"], rect, _bounds(rect)))
   def _check_sweep(self, leaf, lo, hi, first, last, candidates):
+    self.intervals += 1
+    if self.intervals > MAX_SWEEP_INTERVALS:
+      raise ValueError("ambiguous sweep clearance exceeds subdivision budget")
     # Every rotating corner lies within one sagitta of its chord.
     radius = math.hypot(leaf["width"], THICKNESS/2)
     angle = abs(leaf["turn"])*(hi-lo)
-    margin = EPS+radius*(1-math.cos(angle/2))
+    margin = -EPS+radius*(1-math.cos(angle/2))
     left, bottom, right, top = _bounds(first+last, margin)
     nearby = []
     for key, rect, bounds in candidates:
       a, b, c, d = bounds
       if a > right or c < left or b > top or d < bottom or _separated(first, last, rect, margin):
         continue
-      if (radius*angle <= EPS or not _separated(first, first, rect, EPS)
-          or not _separated(last, last, rect, EPS)):
+      if (radius*angle <= EPS or not _separated(first, first, rect, -EPS)
+          or not _separated(last, last, rect, -EPS)):
         raise ValueError(f"leaf sweep intersects {key}")
       nearby.append((key, rect, bounds))
     if nearby:
@@ -123,5 +158,29 @@ class DoorCompiler:
     if half-cursor > MAX_JAMB_GAP:
       raise ValueError("leaves do not span opening")
     for panel in result["leaves"]:
-      self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), self.walls)
+      self.intervals = 0
+      candidates = []
+      hx, hy = panel["hinge"]
+      pocket = _rectangle(hx, hy, 0, -HINGE_JAMB_RADIUS, HINGE_JAMB_RADIUS, HINGE_JAMB_RADIUS)
+      point = [(hx, hy)]*4
+      for key, rect, bounds in self.walls:
+        parts = [rect]
+        # Drafted hinges can be displaced from their jamb by one panel thickness.
+        if kind != "sliding" and not _separated(point, point, rect, HINGE_JAMB_DISTANCE):
+          parts = _outside(rect, pocket)
+        if kind != "sliding":
+          angle = panel["closed_yaw"]+panel["turn"]
+          c, s = math.cos(angle), math.sin(angle)
+          along = [(x-hx)*c+(y-hy)*s for x, y in rect]
+          normal = [(y-hy)*c-(x-hx)*s for x, y in rect]
+          parallel = any(abs((b[0]-a[0])*s-(b[1]-a[1])*c) < EPS
+                         and math.dist(a, b) >= panel["width"] for a, b in zip(rect, rect[1:]+rect[:1]))
+          depth = min(THICKNESS/2-min(normal), max(normal)+THICKNESS/2)
+          if (parallel and -EPS <= depth <= PARKED_CONTACT_DEPTH
+              and max(along) >= panel["width"] and min(along) <= 0):
+            parked = _rectangle(hx, hy, angle, -THICKNESS/2-2*EPS, panel["width"]+THICKNESS/2+2*EPS, THICKNESS/2+2*EPS)
+            parts = [piece for part in parts for piece in _outside(part, parked)]
+        for part in parts:
+          candidates.append((key, part, _bounds(part)))
+      self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), candidates)
     return result
