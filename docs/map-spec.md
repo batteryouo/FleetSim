@@ -117,6 +117,26 @@ the physical panel or modify fixed geometry. Geometric arithmetic retains a
 1 micrometre comparison precision; an unresolved sweep exceeding 8,192 intervals
 fails conservatively with the door ID.
 
+If a swing leaf fails the sweep check, the compiler bisects the prefix of its
+original arc. `CLAMP_ANGLE_TOLERANCE` is 0.1 degrees. The retained turn is the
+passing lower bound, within that angular tolerance of the first failing prefix.
+The sweep rules above are unchanged. A closed-pose failure cannot be repaired.
+Each leaf is processed independently, with unchanged hinge, width and timing.
+Sliding leaves are never clamped.
+
+A candidate must retain at least `MIN_OPEN_ANGLE` (75 degrees absolute turn)
+and remove no more than `MAX_CLAMP_ANGLE` (20 degrees). The compiler then places
+every leaf at its final open pose, including unmodified leaves. It intersects
+the opening centreline span with the unbuffered leaf footprints and permanent
+geometry meeting the leaf height interval. The longest remaining connected
+interval is the clear width, following the unbuffered clear-width method.
+This uses the opening plane rather than a leaf projection or an inflated
+robot footprint. The width must be at least the source opening width minus
+`MAX_OPEN_INTRUSION` (0.10 m). A failed angle or width guard preserves the
+original sweep rejection and its primitive ID. The input record is unchanged;
+the compiled leaf's `turn` and `open_yaw` describe the shortened arc. World
+fraction 1 therefore uses this reduced pose.
+
 After each `DoorCompiler.compile` call, `diagnostics` lists accepted tolerance
 intervals with door and primitive IDs, leaf index, a measured fraction, interval,
 measured depth and length, certified bounds, and reason. Own-jamb IDs use the
@@ -124,7 +144,12 @@ opening ID followed by `_jambs_segment` and receive the `own_jamb` reason.
 Other reasons are `contact` and `drafting`. `rejections` records the first
 measured violating pose. A rejected door's exception includes its ID, primitive,
 fraction, depth and length. Diagnostics are tooling output and are not embedded
-in the compiled simulation map. The v2
+in the compiled simulation map. A `clamped` diagnostic gives the door ID, leaf
+index, blocking primitive, original and candidate signed turns in degrees,
+passing/failing fraction bracket, and open clear width with every leaf posed.
+Angle and width guard results and the final acceptance flag distinguish
+admitted clamps from rejected attempts. Clear width is recorded for both.
+The v2
 annotation keeps `kind: door` and adds `motion` with kind, dimensions,
 timings, default state and leaves normalized to signed `turn` and
 `slide_offset`. World collision and sensing use the same interpolation.

@@ -11,6 +11,42 @@ EPS = 1e-6
 MAX_SWEEP_INTERVALS = 8192
 COMPILE_CONTACT_TOLERANCE = .001
 MAX_DRAFT_OVERLAP_LENGTH = .15
+CLAMP_ANGLE_TOLERANCE = math.radians(.1)
+MIN_OPEN_ANGLE = math.radians(75)
+MAX_CLAMP_ANGLE = math.radians(20)
+MAX_OPEN_INTRUSION = .10
+
+def _line_interval(opening, polygon):
+  x, y = opening["center"]
+  axis = math.cos(opening["yaw"]), math.sin(opening["yaw"])
+  lo, hi = -opening["width"]/2, opening["width"]/2
+  for a, b in zip(polygon, polygon[1:]+polygon[:1]):
+    nx, ny = b[1]-a[1], a[0]-b[0]
+    distance = nx*(a[0]-x)+ny*(a[1]-y)
+    slope = nx*axis[0]+ny*axis[1]
+    if abs(slope) <= 1e-12*math.hypot(nx, ny):
+      if distance < -EPS*math.hypot(nx, ny):
+        return None
+    elif slope > 0:
+      hi = min(hi, distance/slope)
+    else:
+      lo = max(lo, distance/slope)
+    if lo > hi:
+      return None
+  return lo, hi
+
+def _open_clear_width(opening, leaves, walls):
+  blocked = []
+  for polygon in [*(rect for _, rect, _ in walls), *(_pose(leaf, 1) for leaf in leaves)]:
+    interval = _line_interval(opening, polygon)
+    if interval is not None:
+      blocked.append(interval)
+  cursor = -opening["width"]/2
+  width = 0.0
+  for lo, hi in sorted(blocked):
+    width = max(width, lo-cursor)
+    cursor = max(cursor, hi)
+  return max(width, opening["width"]/2-cursor)
 
 def _overlap(leaf, fraction, rect):
   panel = _pose(leaf, fraction)
@@ -151,6 +187,21 @@ class DoorCompiler:
       return self._compile(opening, source)
     except (KeyError, ValueError, OverflowError) as error:
       raise ValueError(f"Door {opening['id']}: {error}") from error
+  def _trial(self, panel, turn):
+    candidate = dict(panel, turn=turn)
+    diagnostics = len(self.diagnostics)
+    rejections = len(self.rejections)
+    self.intervals = 0
+    self._trial_rejections = []
+    try:
+      self._check_sweep(candidate, 0, 1, _pose(candidate, 0), _pose(candidate, 1), self.walls)
+      return True
+    except ValueError:
+      self._trial_rejections = list(self.rejections[rejections:])
+      return False
+    finally:
+      del self.diagnostics[diagnostics:]
+      del self.rejections[rejections:]
   def _compile(self, opening, source):
     kind, leaves = source["kind"], source["leaves"]
     counts = {"single_swing": (1, ), "double_swing": (2, ), "unequal_double": (2, ), "sliding": (1, 2)}
@@ -202,8 +253,67 @@ class DoorCompiler:
       cursor = hi
     if half-cursor > MAX_JAMB_GAP:
       raise ValueError("leaves do not span opening")
+    clamps = []
+    clamp_errors = []
+    failure = None
+    original_rejections = []
     for index, panel in enumerate(result["leaves"]):
       self.leaf_index = index
       self.intervals = 0
-      self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), self.walls)
+      start = len(self.diagnostics)
+      rejection_start = len(self.rejections)
+      try:
+        self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), self.walls)
+        continue
+      except ValueError as error:
+        original_error = error
+      del self.diagnostics[start:]
+      rejected = self.rejections[rejection_start:]
+      del self.rejections[rejection_start:]
+      if kind == "sliding":
+        self.rejections.extend(rejected)
+        raise original_error
+      turn = panel["turn"]
+      clamp_errors.append((original_error, rejected))
+      lo, hi = 0.0, 1.0
+      if self._trial(panel, 0):
+        while abs(turn)*(hi-lo) > CLAMP_ANGLE_TOLERANCE:
+          mid = (lo+hi)/2
+          if self._trial(panel, mid*turn):
+            lo = mid
+          else:
+            hi = mid
+      clamped = lo*turn
+      accepted = abs(clamped) >= MIN_OPEN_ANGLE and abs(turn-clamped) <= MAX_CLAMP_ANGLE
+      self._trial(panel, hi*turn)
+      blocker = self._trial_rejections or rejected
+      clamps.append(dict(reason="clamped", door=self.door_id, leaf=index,
+        primitive=blocker[0]["primitive"] if blocker else str(original_error),
+        original_turn_deg=math.degrees(turn), clamped_turn_deg=math.degrees(clamped),
+        fraction_bracket=[lo, hi], angle_limits_ok=accepted, accepted=accepted))
+      panel["turn"] = clamped
+      panel["open_yaw"] = panel["closed_yaw"]+clamped
+      if not accepted:
+        if failure is None:
+          failure = original_error
+          original_rejections = rejected
+      else:
+        self.intervals = 0
+        self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), self.walls)
+    if clamps:
+      clear_width = _open_clear_width(opening, result["leaves"], self.walls)
+      intrusion_ok = clear_width+EPS >= opening["width"]-MAX_OPEN_INTRUSION
+      for record in clamps:
+        record["open_clear_width"] = clear_width
+        record["required_clear_width"] = opening["width"]-MAX_OPEN_INTRUSION
+        record["intrusion_ok"] = intrusion_ok
+        record["accepted"] = record["accepted"] and intrusion_ok and failure is None
+      self.diagnostics.extend(clamps)
+      if failure is not None:
+        self.rejections.extend(original_rejections)
+        raise failure
+      if not intrusion_ok:
+        original_error, rejected = clamp_errors[0]
+        self.rejections.extend(rejected)
+        raise original_error
     return result

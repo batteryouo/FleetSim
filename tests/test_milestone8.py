@@ -61,7 +61,7 @@ class DoorTests(unittest.TestCase):
       spec["doors"][0]["leaves"][0].update(changes)
       with self.assertRaisesRegex(ValueError, "gate"):
         self.compile(spec)
-    for x, y in ((0, .4), (1, -.97), (.91, .21)):
+    for x, y in ((0, .4), (1, -.57), (.91, .21)):
       spec = fixture()
       spec["walls"].append(wall("post", x, y, .2, .2))
       with self.assertRaisesRegex(ValueError, "gate.*post"):
