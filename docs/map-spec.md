@@ -99,14 +99,32 @@ thickness at the jamb. The compiler does not shorten panels or carve pockets.
 The compiler checks every height-overlapping permanent box, including catalog
 obstacles. Separating axes with a corner-arc bound certify clearance across an
 interval. Unresolved intervals subdivide to a micrometre of corner travel.
-The named constants in `assets/doors.py` permit a drafted hinge to be within
-one panel thickness of its jamb. Only those jamb primitives may penetrate the
-12 cm square around that hinge. A parked panel may contact a parallel wall
-face by at most one panel thickness. The parked contact allowance is confined
-to the final panel footprint, extended by half its thickness at the two ends.
-Other penetrations fail. Numerical comparisons use 1 micrometre precision.
-An unresolved sweep exceeding 8,192 subdivision intervals fails conservatively.
-Rejections name the door ID. The v2
+Named tolerances in `assets/doors.py` govern physical-plan drafting artifacts.
+`COMPILE_CONTACT_TOLERANCE` permits up to 0.001 m penetration everywhere.
+`MAX_DRAFT_OVERLAP_LENGTH` permits a larger overlap only when its extent along
+the leaf is at most 0.15 m and its minimum separating-axis penetration depth is
+at most `THICKNESS` (0.04 m). Containment uses the translation needed to separate
+the two footprints, so a thin panel buried deeply in a thick wall still fails.
+The same bounded allowances apply at either of the opening's jambs, and at
+every motion fraction. Long parallel overlaps above the contact tolerance fail,
+including at the fully open pose. The former length-unbounded parked allowance
+is therefore removed.
+
+Interval subdivision bounds both penetration and intersection extent throughout
+the sweep. The extent bound clips the obstacle against an expanded panel in the
+midpoint frame, accounting for corner motion. Contact tolerances never shorten
+the physical panel or modify fixed geometry. Geometric arithmetic retains a
+1 micrometre comparison precision; an unresolved sweep exceeding 8,192 intervals
+fails conservatively with the door ID.
+
+After each `DoorCompiler.compile` call, `diagnostics` lists accepted tolerance
+intervals with door and primitive IDs, leaf index, a measured fraction, interval,
+measured depth and length, certified bounds, and reason. Own-jamb IDs use the
+opening ID followed by `_jambs_segment` and receive the `own_jamb` reason.
+Other reasons are `contact` and `drafting`. `rejections` records the first
+measured violating pose. A rejected door's exception includes its ID, primitive,
+fraction, depth and length. Diagnostics are tooling output and are not embedded
+in the compiled simulation map. The v2
 annotation keeps `kind: door` and adds `motion` with kind, dimensions,
 timings, default state and leaves normalized to signed `turn` and
 `slide_offset`. World collision and sensing use the same interpolation.

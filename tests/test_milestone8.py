@@ -63,7 +63,7 @@ class DoorTests(unittest.TestCase):
         self.compile(spec)
     for x, y in ((0, .4), (1, -.97), (.91, .21)):
       spec = fixture()
-      spec["walls"].append(wall("post", x, y, .001, .001))
+      spec["walls"].append(wall("post", x, y, .2, .2))
       with self.assertRaisesRegex(ValueError, "gate.*post"):
         self.compile(spec)
     spec = fixture()

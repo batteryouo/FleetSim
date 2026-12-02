@@ -8,10 +8,41 @@ DEFAULT_STATE = "closed"
 MAX_JAMB_GAP = .05
 MAX_FACE_OFFSET = .30
 EPS = 1e-6
-HINGE_JAMB_RADIUS = .12
-HINGE_JAMB_DISTANCE = THICKNESS
-PARKED_CONTACT_DEPTH = THICKNESS
 MAX_SWEEP_INTERVALS = 8192
+COMPILE_CONTACT_TOLERANCE = .001
+MAX_DRAFT_OVERLAP_LENGTH = .15
+
+def _overlap(leaf, fraction, rect):
+  panel = _pose(leaf, fraction)
+  polygon = rect
+  depth = math.inf
+  for shape in (panel, rect):
+    for a, b in zip(shape, shape[1:]+shape[:1]):
+      nx, ny = b[1]-a[1], a[0]-b[0]
+      length = math.hypot(nx, ny)
+      if length <= EPS:
+        continue
+      nx, ny = nx/length, ny/length
+      pa = [x*nx+y*ny for x, y in panel]
+      pb = [x*nx+y*ny for x, y in rect]
+      depth = min(depth, max(pa)-min(pb), max(pb)-min(pa))
+  for a, b in zip(panel, panel[1:]+panel[:1]):
+    axis = b[1]-a[1], a[0]-b[0]
+    polygon = _clip(polygon, axis, axis[0]*a[0]+axis[1]*a[1])
+  angle = leaf["closed_yaw"]+fraction*leaf["turn"]
+  along = [x*math.cos(angle)+y*math.sin(angle) for x, y in polygon]
+  return max(0.0, depth), max(along)-min(along) if along else 0.0
+
+def _extent_bound(leaf, fraction, rect, movement):
+  angle = leaf["closed_yaw"]+fraction*leaf["turn"]
+  c, s = math.cos(angle), math.sin(angle)
+  hx = leaf["hinge"][0]+fraction*leaf["slide_offset"][0]
+  hy = leaf["hinge"][1]+fraction*leaf["slide_offset"][1]
+  poly = [((x-hx)*c+(y-hy)*s, (y-hy)*c-(x-hx)*s) for x, y in rect]
+  for axis, limit in [((1, 0), leaf["width"]+movement), ((-1, 0), movement),
+                      ((0, 1), THICKNESS/2+movement), ((0, -1), THICKNESS/2+movement)]:
+    poly = _clip(poly, axis, limit)
+  return min(leaf["width"], max(x for x, y in poly)-min(x for x, y in poly)+2*movement) if poly else 0.0
 
 def _clip(poly, axis, limit, inside=True):
   result = []
@@ -24,21 +55,6 @@ def _clip(poly, axis, limit, inside=True):
     if ia != ib:
       t = da/(da-db)
       result.append((a[0]+t*(b[0]-a[0]), a[1]+t*(b[1]-a[1])))
-  return result
-
-def _outside(rect, pocket):
-  remaining = rect
-  result = []
-  for a, b in zip(pocket, pocket[1:]+pocket[:1]):
-    axis = (b[1]-a[1], a[0]-b[0])
-    limit = axis[0]*a[0]+axis[1]*a[1]
-    part = _clip(remaining, axis, limit, False)
-    area = abs(sum(a[0]*b[1]-a[1]*b[0] for a, b in zip(part, part[1:]+part[:1])))/2
-    if len(part) >= 3 and area > EPS*EPS:
-      result.append(part)
-    remaining = _clip(remaining, axis, limit)
-    if not remaining:
-      break
   return result
 
 def _rectangle(x, y, angle, lo, hi, half):
@@ -69,7 +85,7 @@ def _separated(first, last, obstacle, margin):
   return False
 
 class DoorCompiler:
-  """Reuse permanent obstacle bounds when compiling moving panels."""
+  """Compile panels; diagnostics and rejections describe the most recent door."""
   def __init__(self, primitives):
     self.walls = []
     for p in primitives:
@@ -84,16 +100,42 @@ class DoorCompiler:
     # Every rotating corner lies within one sagitta of its chord.
     radius = math.hypot(leaf["width"], THICKNESS/2)
     angle = abs(leaf["turn"])*(hi-lo)
-    margin = -EPS+radius*(1-math.cos(angle/2))
+    margin = EPS+radius*(1-math.cos(angle/2))
     left, bottom, right, top = _bounds(first+last, margin)
     nearby = []
     for key, rect, bounds in candidates:
       a, b, c, d = bounds
       if a > right or c < left or b > top or d < bottom or _separated(first, last, rect, margin):
         continue
-      if (radius*angle <= EPS or not _separated(first, first, rect, -EPS)
-          or not _separated(last, last, rect, -EPS)):
-        raise ValueError(f"leaf sweep intersects {key}")
+      mid = (lo+hi)/2
+      measures = [(f, *_overlap(leaf, f, rect)) for f in (lo, mid, hi)]
+      for f, depth, length in measures:
+        if depth > COMPILE_CONTACT_TOLERANCE and (
+            depth > THICKNESS+EPS or length > MAX_DRAFT_OVERLAP_LENGTH+EPS):
+          self.rejections.append(dict(door=self.door_id, primitive=key, leaf=self.leaf_index,
+                                     fraction=f, depth=depth, length=length))
+          raise ValueError(f"leaf sweep intersects {key} at {f:.9g}: depth={depth:.9g} length={length:.9g}")
+      # A bound on projection changes for both panel and obstacle axes.
+      hx = leaf["hinge"][0]+mid*leaf["slide_offset"][0]
+      hy = leaf["hinge"][1]+mid*leaf["slide_offset"][1]
+      reach = max(math.hypot(x-hx, y-hy) for x, y in rect)+radius
+      bound = (abs(leaf["turn"])*reach+math.hypot(*leaf["slide_offset"]))*(hi-lo)
+      movement = (radius*abs(leaf["turn"])+math.hypot(*leaf["slide_offset"]))*(hi-lo)/2
+      extent = _extent_bound(leaf, mid, rect, movement)
+      _, depth, length = measures[1]
+      if depth+bound <= COMPILE_CONTACT_TOLERANCE or (
+          depth+bound <= THICKNESS+EPS and extent <= MAX_DRAFT_OVERLAP_LENGTH+EPS):
+        if not _separated(first, last, rect, EPS):
+          reason = "contact" if depth+bound <= COMPILE_CONTACT_TOLERANCE else "drafting"
+          if key.startswith(self.door_id+"_jambs_segment"):
+            reason = "own_jamb"
+          sample, sample_depth, sample_length = max(measures, key=lambda row: (row[1], row[2]))
+          self.diagnostics.append(dict(door=self.door_id, primitive=key, leaf=self.leaf_index,
+            fraction=sample, interval=[lo, hi], depth=sample_depth, length=sample_length,
+            depth_bound=depth+bound, length_bound=extent, reason=reason))
+        continue
+      if radius*angle <= EPS and hi-lo < EPS:
+        raise ValueError(f"ambiguous sweep clearance near {key}")
       nearby.append((key, rect, bounds))
     if nearby:
       mid = (lo+hi)/2
@@ -102,6 +144,9 @@ class DoorCompiler:
       self._check_sweep(leaf, mid, hi, middle, last, nearby)
   def compile(self, opening, source):
     """Return a motion annotation or raise ValueError naming the opening."""
+    self.door_id = opening["id"]
+    self.diagnostics = []
+    self.rejections = []
     try:
       return self._compile(opening, source)
     except (KeyError, ValueError, OverflowError) as error:
@@ -157,30 +202,8 @@ class DoorCompiler:
       cursor = hi
     if half-cursor > MAX_JAMB_GAP:
       raise ValueError("leaves do not span opening")
-    for panel in result["leaves"]:
+    for index, panel in enumerate(result["leaves"]):
+      self.leaf_index = index
       self.intervals = 0
-      candidates = []
-      hx, hy = panel["hinge"]
-      pocket = _rectangle(hx, hy, 0, -HINGE_JAMB_RADIUS, HINGE_JAMB_RADIUS, HINGE_JAMB_RADIUS)
-      point = [(hx, hy)]*4
-      for key, rect, bounds in self.walls:
-        parts = [rect]
-        # Drafted hinges can be displaced from their jamb by one panel thickness.
-        if kind != "sliding" and not _separated(point, point, rect, HINGE_JAMB_DISTANCE):
-          parts = _outside(rect, pocket)
-        if kind != "sliding":
-          angle = panel["closed_yaw"]+panel["turn"]
-          c, s = math.cos(angle), math.sin(angle)
-          along = [(x-hx)*c+(y-hy)*s for x, y in rect]
-          normal = [(y-hy)*c-(x-hx)*s for x, y in rect]
-          parallel = any(abs((b[0]-a[0])*s-(b[1]-a[1])*c) < EPS
-                         and math.dist(a, b) >= panel["width"] for a, b in zip(rect, rect[1:]+rect[:1]))
-          depth = min(THICKNESS/2-min(normal), max(normal)+THICKNESS/2)
-          if (parallel and -EPS <= depth <= PARKED_CONTACT_DEPTH
-              and max(along) >= panel["width"] and min(along) <= 0):
-            parked = _rectangle(hx, hy, angle, -THICKNESS/2-2*EPS, panel["width"]+THICKNESS/2+2*EPS, THICKNESS/2+2*EPS)
-            parts = [piece for part in parts for piece in _outside(part, parked)]
-        for part in parts:
-          candidates.append((key, part, _bounds(part)))
-      self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), candidates)
+      self._check_sweep(panel, 0, 1, _pose(panel, 0), _pose(panel, 1), self.walls)
     return result
