@@ -132,7 +132,7 @@ geometry meeting the leaf height interval. The longest remaining connected
 interval is the clear width, following the unbuffered clear-width method.
 This uses the opening plane rather than a leaf projection or an inflated
 robot footprint. The width must be at least the source opening width minus
-`MAX_OPEN_INTRUSION` (0.10 m). A failed angle or width guard preserves the
+`MAX_OPEN_INTRUSION` (0.12 m). A failed angle or width guard preserves the
 original sweep rejection and its primitive ID. The input record is unchanged;
 the compiled leaf's `turn` and `open_yaw` describe the shortened arc. World
 fraction 1 therefore uses this reduced pose.

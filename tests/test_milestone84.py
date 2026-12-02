@@ -56,9 +56,9 @@ class ClampTests(unittest.TestCase):
     self.assertTrue(self.clamps()[0]["accepted"])
   def test_intrusion_rejects_a_geometrically_safe_clamp(self):
     source = fixture()["doors"][0]
-    source["leaves"][0]["hinge"] = [-.3, -.97]
+    source["leaves"][0]["hinge"] = [-.3, -.951]
     with self.assertRaisesRegex(ValueError, "gate.*stop_wall"):
-      self.compile(source, [wall("stop_wall", 1, -1.42, 2.1, 1)])
+      self.compile(source, [wall("stop_wall", 1, -1.401, 2.1, 1)])
     r = self.clamps()[0]
     self.assertGreaterEqual(abs(r["clamped_turn_deg"]), math.degrees(MIN_OPEN_ANGLE))
     self.assertLess(r["open_clear_width"], 2-MAX_OPEN_INTRUSION)

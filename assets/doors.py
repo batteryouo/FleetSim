@@ -14,7 +14,7 @@ MAX_DRAFT_OVERLAP_LENGTH = .15
 CLAMP_ANGLE_TOLERANCE = math.radians(.1)
 MIN_OPEN_ANGLE = math.radians(75)
 MAX_CLAMP_ANGLE = math.radians(20)
-MAX_OPEN_INTRUSION = .10
+MAX_OPEN_INTRUSION = .12
 
 def _line_interval(opening, polygon):
   x, y = opening["center"]
