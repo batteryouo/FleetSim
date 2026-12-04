@@ -83,6 +83,11 @@ subtractive-door compiler using a virtual wall; only two short jamb stubs remain
 The minimum stub requirement is half the proxy thickness to avoid subtraction
 roundoff at exact endpoints. The door nav_point is its gap center.
 
+Each selected door also gets one `single_swing` leaf. The leaf has its hinge at
+the selected endpoint, the full opening width and a swing direction taken from
+the drawn arc. Its `default_state` is `open`, so extracted doors stay passable
+until upper logic closes them.
+
 The candidate inventory needs human review: curved furniture or unusual door
 symbols can resemble a swing. Unselected candidates do not create annotations.
 Connectivity validation does not establish that the source interpretation is

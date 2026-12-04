@@ -15,7 +15,7 @@ def maps():
   bare = compile_map(ROOT / "spec/maps/synthetic_ward.yaml")
   bare["annotations"].append(dict(kind="zone", id="test_spawn", label="Spawn", center=[6, 0], size=[10, 2.8], yaw=0))
   equipped = copy.deepcopy(bare)
-  compiler = DoorCompiler(bare["primitives"])
+  compiler = DoorCompiler()
   for a in equipped["annotations"]:
     if a["kind"] != "door":
       continue
@@ -24,7 +24,7 @@ def maps():
     start = -.5*a["width"]+.035
     sign = 1 if y > 0 else -1
     leaf = dict(hinge=[x+start*math.cos(angle), y+start*math.sin(angle)], width=a["width"]-.07,
-                closed_yaw=angle, open_yaw=angle+sign*math.pi/2, swing=sign)
+                closed_yaw=angle, swing=sign)
     a["motion"] = compiler.compile(a, dict(kind="single_swing", default_state="open", leaves=[leaf]))
   return bare, equipped
 

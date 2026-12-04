@@ -244,6 +244,10 @@ across processes; optional ground truth is disabled by default.
 Milestone 7 is deferred. Milestone 8 adds compiled map v2 and protocol v4.
 The World owns physical door states and validates motion after each substep.
 Python chooses initial layouts, commands and access policy.
+
+Doors are plausible, not exact. Swing doors open 90 degrees in the given
+direction; sliding doors move by `slide_offset`. The compiler does not check
+leaves against walls; occasional clipping is accepted.
 Stage 2, noise, and multi-node operation remain outside this implementation.
 
 ## Decisions

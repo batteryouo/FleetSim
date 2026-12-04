@@ -75,7 +75,7 @@ def compile_map(source: Path) -> dict:
   moving = {d["id"]: d for d in spec.get("doors", []) if "leaves" in d}
   if moving:
     from assets.doors import DoorCompiler
-    compiler = DoorCompiler(primitives)
+    compiler = DoorCompiler()
     for annotation in annotations:
       if annotation["id"] in moving:
         annotation["motion"] = compiler.compile(annotation, moving[annotation["id"]])

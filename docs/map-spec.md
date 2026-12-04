@@ -64,9 +64,13 @@ segments `[-5, 0]` and `[2, 5]`, centered at -2.5 and 3.5, of lengths 5 and 3.
 
 ## Moving leaves
 
-An explicit door can specify `kind` and a `leaves` list together. The opening
-centre and yaw still come from the owning wall and offset. Here is a leaf for an
-opening 2 m wide at the origin along +y.
+Doors are plausible, not exact. Swing doors open 90 degrees in the given
+direction; sliding doors move by `slide_offset`. The compiler does not check
+leaves against walls; occasional clipping is accepted.
+
+An explicit door can specify `kind` and `leaves` together. Coordinates are
+absolute map coordinates. `hinge` is the midpoint of the short edge and
+`closed_yaw` points from that edge toward the free end.
 
 ```yaml
 kind: single_swing
@@ -77,84 +81,38 @@ leaves:
   - hinge: [0, -0.97]
     width: 1.94
     closed_yaw: 1.5707963267948966
-    open_yaw: 0
     swing: -1
 ```
 
-All coordinates are absolute map coordinates. The hinge is the midpoint of the
-short edge and yaw points from there to the free end. Swing +1 is counterclockwise,
--1 clockwise, with a directed turn up to pi. `double_swing` requires two equal
-widths (difference below 1 mm), `unequal_double` two different widths.
-For `sliding`, one or two leaves use `hinge` for the track start and
-`slide_offset: [dx, dy]` for the full translation along the opening. Omit
-`open_yaw` and `swing`. Park the panels outside the opening.
+`single_swing` requires one leaf. `double_swing` requires two equal widths
+(difference below 1 mm), and `unequal_double` requires two different widths.
+Each swing leaf requires `swing`, either +1 counterclockwise or -1 clockwise.
+Its compiled `turn` is `swing * pi/2`; compiled `open_yaw` is
+`closed_yaw + turn`. Source leaves do not have `open_yaw`.
 
-Constants in `assets/doors.py` set thickness to 0.04 m, height above the floor
-to 2.1 m, default travel times to 1 s each and default state to closed. Times
-must be positive. Closed panels span the opening with at most 5 cm gaps at
-jambs or between leaves. Hardware may be offset up to 30 cm normal to the
-opening. Author the actual panel widths and hinge offsets with room for
-thickness at the jamb. The compiler does not shorten panels or carve pockets.
+`sliding` accepts one or two leaves. Each needs a finite, nonzero
+`slide_offset: [dx, dy]` and no `swing`. The offset supplies both direction
+and travel distance. Swing leaves cannot specify `slide_offset`.
 
-The compiler checks every height-overlapping permanent box, including catalog
-obstacles. Separating axes with a corner-arc bound certify clearance across an
-interval. Unresolved intervals subdivide to a micrometre of corner travel.
-Named tolerances in `assets/doors.py` govern physical-plan drafting artifacts.
-`COMPILE_CONTACT_TOLERANCE` permits up to 0.001 m penetration everywhere.
-`MAX_DRAFT_OVERLAP_LENGTH` permits a larger overlap only when its extent along
-the leaf is at most 0.15 m and its minimum separating-axis penetration depth is
-at most `THICKNESS` (0.04 m). Containment uses the translation needed to separate
-the two footprints, so a thin panel buried deeply in a thick wall still fails.
-The same bounded allowances apply at either of the opening's jambs, and at
-every motion fraction. Long parallel overlaps above the contact tolerance fail,
-including at the fully open pose. The former length-unbounded parked allowance
-is therefore removed.
+`HEIGHT` is 2.1 m, `THICKNESS` is 0.04 m, `DEFAULT_SECONDS` is 1 s in each
+direction, and `DEFAULT_STATE` is closed. Source `open_seconds`,
+`close_seconds` and `default_state` can override those defaults. Times must
+be positive and finite, and default state must be open or closed. Hinge
+coordinates and closed yaw must be finite. Each leaf width must be positive,
+finite and no greater than the opening width.
 
-Interval subdivision bounds both penetration and intersection extent throughout
-the sweep. The extent bound clips the obstacle against an expanded panel in the
-midpoint frame, accounting for corner motion. Contact tolerances never shorten
-the physical panel or modify fixed geometry. Geometric arithmetic retains a
-1 micrometre comparison precision; an unresolved sweep exceeding 8,192 intervals
-fails conservatively with the door ID.
+Placement at a jamb, face offsets, gaps, span coverage and slide travel relative
+to the opening are not compilation conditions. The compiler preserves authored
+pivots and widths. Errors identify the door and invalid data. No geometry
+diagnostics are attached to the compiler or output.
 
-If a swing leaf fails the sweep check, the compiler bisects the prefix of its
-original arc. `CLAMP_ANGLE_TOLERANCE` is 0.1 degrees. The retained turn is the
-passing lower bound, within that angular tolerance of the first failing prefix.
-The sweep rules above are unchanged. A closed-pose failure cannot be repaired.
-Each leaf is processed independently, with unchanged hinge, width and timing.
-Sliding leaves are never clamped.
-
-A candidate must retain at least `MIN_OPEN_ANGLE` (75 degrees absolute turn)
-and remove no more than `MAX_CLAMP_ANGLE` (20 degrees). The compiler then places
-every leaf at its final open pose, including unmodified leaves. It intersects
-the opening centreline span with the unbuffered leaf footprints and permanent
-geometry meeting the leaf height interval. The longest remaining connected
-interval is the clear width, following the unbuffered clear-width method.
-This uses the opening plane rather than a leaf projection or an inflated
-robot footprint. The width must be at least the source opening width minus
-`MAX_OPEN_INTRUSION` (0.12 m). A failed angle or width guard preserves the
-original sweep rejection and its primitive ID. The input record is unchanged;
-the compiled leaf's `turn` and `open_yaw` describe the shortened arc. World
-fraction 1 therefore uses this reduced pose.
-
-After each `DoorCompiler.compile` call, `diagnostics` lists accepted tolerance
-intervals with door and primitive IDs, leaf index, a measured fraction, interval,
-measured depth and length, certified bounds, and reason. Own-jamb IDs use the
-opening ID followed by `_jambs_segment` and receive the `own_jamb` reason.
-Other reasons are `contact` and `drafting`. `rejections` records the first
-measured violating pose. A rejected door's exception includes its ID, primitive,
-fraction, depth and length. Diagnostics are tooling output and are not embedded
-in the compiled simulation map. A `clamped` diagnostic gives the door ID, leaf
-index, blocking primitive, original and candidate signed turns in degrees,
-passing/failing fraction bracket, and open clear width with every leaf posed.
-Angle and width guard results and the final acceptance flag distinguish
-admitted clamps from rejected attempts. Clear width is recorded for both.
-The v2
-annotation keeps `kind: door` and adds `motion` with kind, dimensions,
-timings, default state and leaves normalized to signed `turn` and
-`slide_offset`. World collision and sensing use the same interpolation.
-Connectivity and clear-width validation use the permanent cut openings only,
-regardless of the default state. Doors without motion are permanently open.
+Compiled v2 annotations keep `kind: door` and add `motion` with kind,
+dimensions, timings, default state and normalized leaves. World collision,
+sensing and replay use those compiled values. Existing compiled v2 maps keep
+their recorded turns and offsets when loaded; the World does not recompile
+them. Connectivity and clear-width validation use permanent cut openings
+without leaves, regardless of default state. Doors without motion are
+permanently open.
 
 ## Room rows
 

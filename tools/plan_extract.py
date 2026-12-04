@@ -249,6 +249,9 @@ def extract(paths, config, overrides):
     thickness = config["line_width"] * scale
     wall_id = door["id"] + "_jambs"
     angle = math.atan2(b[1] - a[1], b[0] - a[0])
+    alternate = candidate["end"] if door.get("alternate", False) else candidate["alternate_end"]
+    opened = transform(alternate)
+    cross = (b[0]-a[0])*(opened[1]-a[1])-(b[1]-a[1])*(opened[0]-a[0])
     # A source opening already has a gap. A virtual wall makes its door annotation
     # use the compiler's subtraction contract, retaining only two short jamb stubs.
     walls.append(
@@ -271,6 +274,9 @@ def extract(paths, config, overrides):
         width=width,
         minimum_end_distance=thickness / 2,
         nav_point=center,
+        kind="single_swing",
+        default_state="open",
+        leaves=[dict(hinge=a, width=width, closed_yaw=angle, swing=1 if cross > 0 else -1)],
       )
     )
   spec = dict(version=1, id=config["id"], walls=walls, doors=doors, annotations=annotations)

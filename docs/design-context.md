@@ -123,6 +123,10 @@ Games need authoritative servers, prediction, and rollback because players inter
 
 - Milestone 7 (PettingZoo) is deferred. Milestone 8 adds commanded doors. Static primitives and navigation annotations remain separate so passability checks remain independent of access policy. A substep freezes leaves for robot sweeps, then guards the next door pose against the resulting bodies. Snapshot fractions suffice for remote sensing. Pedestrian forks share the immutable base grid and use a local overlay for leaves and unavailable thresholds.
 
+Doors are plausible, not exact. Swing doors open 90 degrees in the given
+direction; sliding doors move by `slide_offset`. The compiler does not check
+leaves against walls; occasional clipping is accepted.
+
 ## Open Questions
 
 - Robot platform details: the A100 URDF and Gazebo xacro files are local references under `tmp/`, not tracked. Footprint and lidar mounting pose come from the URDF. Velocity limits are a chosen simulation action range ([-1, 1] m/s and rad/s, reverse allowed); deployment narrows actions on the inference side if the real robot needs it, so the simulator need not match the controller. Acceleration limits must come from controller parameters, not the URDF; the current values are provisional, derived from Gazebo plugin settings.

@@ -232,7 +232,6 @@ $defs:
             hinge: {$ref: '#/$defs/point'}
             width: *id005
             closed_yaw: *id004
-            open_yaw: *id004
             swing: {type: integer, enum: [-1, 1]}
             slide_offset: {$ref: '#/$defs/point'}
     dependentRequired:
@@ -241,6 +240,27 @@ $defs:
       open_seconds: [leaves]
       close_seconds: [leaves]
       default_state: [leaves]
+    allOf:
+    - if:
+        required: [kind]
+        properties:
+          kind: {const: sliding}
+      then:
+        properties:
+          leaves:
+            items:
+              required: [slide_offset]
+              not: {required: [swing]}
+    - if:
+        required: [kind]
+        properties:
+          kind: {enum: [single_swing, double_swing, unequal_double]}
+      then:
+        properties:
+          leaves:
+            items:
+              required: [swing]
+              not: {required: [slide_offset]}
   row:
     type: object
     additionalProperties: false

@@ -85,6 +85,7 @@ class PlanExtractionTests(unittest.TestCase):
     alternate = dict(self.overrides, doors=[dict(self.overrides["doors"][0], alternate=True)])
     spec, _ = extract(self.paths, self.config, alternate)
     self.assertEqual(spec["doors"][0]["nav_point"], [2, 3])
+    self.assertEqual(spec["doors"][0]["leaves"][0]["swing"], 1)
   def test_layers_door_inference_and_hand_computed_coordinates(self):
     spec, report = extract(self.paths, self.config, self.overrides)
     self.assertEqual(report["walls"], 7)
@@ -93,6 +94,10 @@ class PlanExtractionTests(unittest.TestCase):
     self.assertEqual(spec["walls"][0]["size"], [5, 0.1])
     self.assertEqual(spec["doors"][0]["nav_point"], [2.5, 2.5])
     self.assertEqual(spec["doors"][0]["width"], 1)
+    leaf = spec["doors"][0]["leaves"][0]
+    self.assertNotIn("open_yaw", leaf)
+    self.assertEqual(leaf["swing"], -1)
+    self.assertEqual(spec["doors"][0]["default_state"], "open")
     compiled = self.compiled(spec)
     robot = compile_robot(ROOT / "spec/robots/a100.yaml")
     self.assertTrue(validate_geometry(compiled, robot, spec["validation"])["ok"])

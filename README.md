@@ -186,6 +186,10 @@ default goals and small spawn zone cannot fit 20 bodies. It writes raw samples
 under `tmp/benchmarks/`; this headless executable measurement is separate from
 the exported-release M3 throughput qualification.
 
+Doors are plausible, not exact. Swing doors open 90 degrees in the given
+direction; sliding doors move by `slide_offset`. The compiler does not check
+leaves against walls; occasional clipping is accepted.
+
 Milestone 8 adds World-owned door leaves. Compare bare, open and cycling doors
 with `python -m tools.benchmark_m8`. The benchmark reports median and 5th/95th
 percentile round trips and flags median overhead above 20%.
