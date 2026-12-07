@@ -173,9 +173,12 @@ and `entries`; entries require `id`, `kind`, `lidar_transparent`, and `parts`
 with the same part contract. Catalog IDs must be unique and referenced IDs must
 exist. Catalog YAML uses the same duplicate-key and finite-number checks.
 
-`spec/obstacles/catalog.yaml` includes estimated handrails, IV poles with low
-wheeled-base proxies, hollow work carts, a counter, an extinguisher, a wheelchair,
-a hospital bed, and glass partitions. Every catalog part is marked estimated. Glass sets
+`spec/obstacles/catalog.yaml` includes estimated handrails, IV poles with a
+five-arm wheeled base, solid drawer carts on casters, a counter, an extinguisher,
+a wheelchair whose seat leaves the space between its wheels open, a hospital bed
+with a low base frame, and glass partitions. The movable shapes approximate
+reference visual models with a few boxes each; their origin is the centre of
+the model's footprint. Every catalog part is marked estimated. Glass sets
 `lidar_transparent: true`; the flag is stored only and has no sensor effect.
 Obstacles authored into a map compile into fixed primitives regardless of their
 catalog kind. For randomized movable obstacles, supply a catalog and zone IDs

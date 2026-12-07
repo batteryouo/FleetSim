@@ -179,37 +179,51 @@ class ObstacleTests(unittest.TestCase):
       clear = world.reset(10, START, obstacles={"work_cart_0": [8, .9, 0]})
       assert clear.obstacles["work_cart_0"].pose == (8, .9, 0)
 
-  def test_cart_collision_height_and_hollow_lidar(self):
+  def test_solid_cart_collision_and_lidar(self):
     robot = robot_fixture()
     robot["footprint"]["center"] = dict(x=0, y=0)
     robot["footprint"]["radius"] = .1
     robot["lidar"]["mount"].update(x=0, y=0, z=.215, yaw=0)
-    paths = {"r": [-2, .2, 0]}
+    start = {"r": [-2, 0, 0]}
     scene = layout(annotations=[zone("park", 0, 0, 4, 4)])
-    options = placement(("work_cart", 1, "park"))
-    fixed = {"work_cart_0": [0, 0, 0]}
     with World.launch() as world:
-      world.configure(scene, robot, paths, .1, 1, obstacles=options)
-      scan = world.reset(1, paths, obstacles=fixed).robots["r"].scan.ranges
-      self.assertAlmostEqual(scan[1], 1.72, delta=.001)
-      assert math.isinf(scan[0]) and math.isinf(scan[2])
+      world.configure(scene, robot, start, .1, 1, obstacles=placement(("work_cart", 1, "park")))
+      # The cabinet face is at x = -0.014 - 0.728 / 2; the casters lie outside the robot's path.
+      scan = world.reset(1, start, obstacles={"work_cart_0": [0, 0, 0]}).robots["r"].scan.ranges
+      self.assertAlmostEqual(scan[1], 1.622, delta=.001)
       observation = world.step({"r": [25, 0]})
       assert observation.robots["r"].terminated
-      self.assertAlmostEqual(observation.robots["r"].pose[0], -.38, delta=2e-6)
+      self.assertAlmostEqual(observation.robots["r"].pose[0], -.478, delta=2e-6)
       assert [(e["with"], e["other"]) for e in observation.events] == [("obstacle", "work_cart_0")]
-      middle = {"r": [-2, 0, 0]}
+
+  def test_wheelchair_height_and_hollow_lidar(self):
+    robot = robot_fixture()
+    robot["footprint"]["center"] = dict(x=0, y=0)
+    robot["footprint"]["radius"] = .04
+    robot["lidar"]["mount"].update(x=0, y=0, z=.215, yaw=0)
+    middle = {"r": [-2, 0, 0]}
+    scene = layout(annotations=[zone("park", 0, 0, 4, 4)])
+    options = placement(("wheelchair", 1, "park"))
+    # Turned by -pi/2, the footrests face -x and local (x, y) maps to (y, -x).
+    fixed = {"wheelchair_0": [0, 0, -math.pi/2]}
+    with World.launch() as world:
+      world.configure(scene, robot, middle, .1, 1, obstacles=options)
       scan = world.reset(1, middle, obstacles=fixed).robots["r"].scan.ranges
-      assert math.isinf(scan[1])
+      assert math.isinf(scan[1]), "The beam passes between the wheels and under the seat"
       self.assertAlmostEqual(world.step({"r": [25, 0]}).robots["r"].pose[0], .5)
-      rotated = world.reset(1, {"r": [-2, .25, 0]}, obstacles={"work_cart_0": [0, 0, math.pi/2]})
-      self.assertAlmostEqual(rotated.robots["r"].scan.ranges[1], 1.77, delta=.001)
+      wheel = world.reset(1, {"r": [-2, -.29, 0]}, obstacles=fixed).robots["r"].scan.ranges
+      self.assertAlmostEqual(wheel[1], 1.88, delta=.001)
+      # Unturned, the left wheel (x from -0.3275, y from -0.12 to 0.5) crosses the centre beam.
+      turned = world.reset(1, middle, obstacles={"wheelchair_0": [0, 0, 0]}).robots["r"].scan.ranges
+      self.assertAlmostEqual(turned[1], 1.6725, delta=.001)
       taller = copy.deepcopy(robot)
-      taller["body"]["z_max"] = .8
+      taller["body"]["z_max"] = .5
       world.configure(scene, taller, middle, .1, 1, obstacles=options)
       world.reset(1, middle, obstacles=fixed)
       hit = world.step({"r": [25, 0]})
       assert hit.robots["r"].terminated
-      self.assertAlmostEqual(hit.robots["r"].pose[0], -.4, delta=2e-6)
+      self.assertAlmostEqual(hit.robots["r"].pose[0], -.19, delta=2e-6)
+      assert [(e["with"], e["other"]) for e in hit.events] == [("obstacle", "wheelchair_0")]
 
   def test_pedestrians_spawn_and_route_around_obstacles(self):
     robot = robot_fixture()

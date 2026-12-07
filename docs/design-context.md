@@ -78,7 +78,7 @@ Games need authoritative servers, prediction, and rollback because players inter
 
 - A 2D lidar only sees what intersects its scan plane. Every obstacle has a footprint and a height range (z_min, z_max).
 - With a 2D backend, this becomes two collision layers: a lidar layer (objects intersecting the scan plane) and a body layer (objects intersecting the robot's height range). With a 3D backend, rays at the lidar height and a body shape spanning the robot's height range give the same result.
-- Known hard cases from the reference site: wall handrails (about 0.7 to 0.9 m high, protruding about 0.08 to 0.10 m; usually invisible to the lidar but able to touch the body), IV poles (only thin wheeled legs at lidar height), carts and wheelchairs (hollow bases), and glass partitions (lidar may pass through or reflect; stored as `lidar_transparent`, effect not yet implemented).
+- Known hard cases from the reference site: wall handrails (about 0.7 to 0.9 m high, protruding about 0.08 to 0.10 m; usually invisible to the lidar but able to touch the body), IV poles (the wheeled base legs sit below the scan plane, so the lidar sees only the thin pole while the base can still touch the body), wheelchairs (open between the wheels and under the seat), hospital beds (only a low base frame near lidar height), and glass partitions (lidar may pass through or reflect; stored as `lidar_transparent`, effect not yet implemented).
 - Movable obstacles are placed randomly within spawn regions for domain randomization.
 
 ### Language and performance

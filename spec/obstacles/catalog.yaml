@@ -15,97 +15,97 @@ entries:
   kind: static
   lidar_transparent: false
 - id: iv_pole
-  parts:
-  - center:
-    - 0
-    - 0
-    size:
-    - 0.04
-    - 0.04
-    yaw: 0
-    z_min: 0.1
-    z_max: 1.8
-    estimated: true
-  - center:
-    - 0
-    - 0
-    size:
-    - 0.5
-    - 0.05
-    yaw: 0
-    z_min: 0
-    z_max: 0.08
-    estimated: true
-  - center:
-    - 0
-    - 0
-    size:
-    - 0.05
-    - 0.5
-    yaw: 0
-    z_min: 0
-    z_max: 0.08
-    estimated: true
   kind: movable
   lidar_transparent: false
+  parts:
+  - center: [-0.16, -0.018]
+    size: [0.331, 0.05]
+    yaw: -2.882
+    z_min: 0.0
+    z_max: 0.14
+    estimated: true
+  - center: [-0.007, -0.141]
+    size: [0.33, 0.05]
+    yaw: -1.616
+    z_min: 0.0
+    z_max: 0.14
+    estimated: true
+  - center: [0.161, -0.022]
+    size: [0.334, 0.05]
+    yaw: -0.279
+    z_min: 0.0
+    z_max: 0.14
+    estimated: true
+  - center: [0.107, 0.163]
+    size: [0.351, 0.05]
+    yaw: 0.912
+    z_min: 0.0
+    z_max: 0.14
+    estimated: true
+  - center: [-0.099, 0.166]
+    size: [0.345, 0.05]
+    yaw: 2.179
+    z_min: 0.0
+    z_max: 0.14
+    estimated: true
+  - center: [0.01, 0.04]
+    size: [0.04, 0.04]
+    yaw: 0.0
+    z_min: 0.14
+    z_max: 2.03
+    estimated: true
+  - center: [0.03, -0.025]
+    size: [0.26, 0.19]
+    yaw: 0.0
+    z_min: 0.75
+    z_max: 1.05
+    estimated: true
 - id: work_cart
-  parts:
-  - &id001
-    center:
-    - -0.25
-    - -0.2
-    size:
-    - 0.06
-    - 0.06
-    yaw: 0
-    z_min: 0
-    z_max: 0.8
-    estimated: true
-  - &id002
-    center:
-    - -0.25
-    - 0.2
-    size:
-    - 0.06
-    - 0.06
-    yaw: 0
-    z_min: 0
-    z_max: 0.8
-    estimated: true
-  - &id003
-    center:
-    - 0.25
-    - -0.2
-    size:
-    - 0.06
-    - 0.06
-    yaw: 0
-    z_min: 0
-    z_max: 0.8
-    estimated: true
-  - &id004
-    center:
-    - 0.25
-    - 0.2
-    size:
-    - 0.06
-    - 0.06
-    yaw: 0
-    z_min: 0
-    z_max: 0.8
-    estimated: true
-  - center:
-    - 0
-    - 0
-    size:
-    - 0.6
-    - 0.5
-    yaw: 0
-    z_min: 0.8
-    z_max: 1
-    estimated: true
   kind: movable
   lidar_transparent: false
+  parts:
+  - center: [-0.334, -0.18]
+    size: [0.1, 0.09]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.12
+    estimated: true
+  - center: [-0.334, 0.18]
+    size: [0.1, 0.09]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.12
+    estimated: true
+  - center: [0.246, -0.18]
+    size: [0.1, 0.09]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.12
+    estimated: true
+  - center: [0.246, 0.18]
+    size: [0.1, 0.09]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.12
+    estimated: true
+  - center: [-0.014, 0.0]
+    size: [0.728, 0.492]
+    yaw: 0.0
+    z_min: 0.12
+    z_max: 0.9
+    estimated: true
+  - center: [-0.018, 0.023]
+    size: [0.693, 0.428]
+    yaw: 0.0
+    z_min: 0.9
+    z_max: 1.08
+    estimated: true
+  - center: [0.368, 0.006]
+    size: [0.036, 0.346]
+    yaw: 0.0
+    z_min: 0.745
+    z_max: 0.775
+    estimated: true
 - id: nurse_counter
   parts:
   - center:
@@ -135,72 +135,132 @@ entries:
   kind: static
   lidar_transparent: false
 - id: wheelchair
-  parts:
-  - *id001
-  - *id002
-  - *id003
-  - *id004
-  - center:
-    - 0
-    - 0
-    size:
-    - 0.6
-    - 0.5
-    yaw: 0
-    z_min: 0.45
-    z_max: 0.55
-    estimated: true
-  - center:
-    - 0
-    - 0.25
-    size:
-    - 0.6
-    - 0.08
-    yaw: 0
-    z_min: 0.5
-    z_max: 1
-    estimated: true
   kind: movable
   lidar_transparent: false
+  parts:
+  - center: [-0.294, 0.19]
+    size: [0.067, 0.62]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.61
+    estimated: true
+  - center: [-0.235, -0.25]
+    size: [0.05, 0.13]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.13
+    estimated: true
+  - center: [-0.142, -0.43]
+    size: [0.18, 0.14]
+    yaw: 0.0
+    z_min: 0.05
+    z_max: 0.15
+    estimated: true
+  - center: [-0.23, -0.2]
+    size: [0.04, 0.22]
+    yaw: 0.0
+    z_min: 0.13
+    z_max: 0.45
+    estimated: true
+  - center: [0.294, 0.19]
+    size: [0.067, 0.62]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.61
+    estimated: true
+  - center: [0.235, -0.25]
+    size: [0.05, 0.13]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.13
+    estimated: true
+  - center: [0.142, -0.43]
+    size: [0.18, 0.14]
+    yaw: 0.0
+    z_min: 0.05
+    z_max: 0.15
+    estimated: true
+  - center: [0.23, -0.2]
+    size: [0.04, 0.22]
+    yaw: 0.0
+    z_min: 0.13
+    z_max: 0.45
+    estimated: true
+  - center: [0.0, 0.07]
+    size: [0.52, 0.44]
+    yaw: 0.0
+    z_min: 0.42
+    z_max: 0.56
+    estimated: true
+  - center: [0.0, 0.36]
+    size: [0.57, 0.22]
+    yaw: 0.0
+    z_min: 0.56
+    z_max: 0.95
+    estimated: true
 - id: hospital_bed
   kind: movable
   lidar_transparent: false
   parts:
-  - center: [-0.9, -0.4]
-    size: [0.14, 0.14]
-    yaw: 0
-    z_min: 0
-    z_max: 0.45
+  - center: [-0.79, -0.36]
+    size: [0.15, 0.07]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.17
     estimated: true
-  - center: [-0.9, 0.4]
-    size: [0.14, 0.14]
-    yaw: 0
-    z_min: 0
-    z_max: 0.45
+  - center: [-0.79, 0.36]
+    size: [0.15, 0.07]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.17
     estimated: true
-  - center: [0.9, -0.4]
-    size: [0.14, 0.14]
-    yaw: 0
-    z_min: 0
-    z_max: 0.45
+  - center: [0.79, -0.36]
+    size: [0.15, 0.07]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.17
     estimated: true
-  - center: [0.9, 0.4]
-    size: [0.14, 0.14]
-    yaw: 0
-    z_min: 0
-    z_max: 0.45
+  - center: [0.79, 0.36]
+    size: [0.15, 0.07]
+    yaw: 0.0
+    z_min: 0.0
+    z_max: 0.17
     estimated: true
-  - center: [0, 0]
-    size: [2.1, 1]
-    yaw: 0
-    z_min: 0.45
-    z_max: 0.65
+  - center: [0.0, 0.0]
+    size: [1.75, 0.76]
+    yaw: 0.0
+    z_min: 0.17
+    z_max: 0.34
     estimated: true
-  - center: [-0.99, 0]
-    size: [0.12, 1]
-    yaw: 0
-    z_min: 0.65
-    z_max: 1
+  - center: [-0.5, 0.0]
+    size: [0.2, 0.4]
+    yaw: 0.0
+    z_min: 0.34
+    z_max: 0.58
+    estimated: true
+  - center: [0.5, 0.0]
+    size: [0.2, 0.4]
+    yaw: 0.0
+    z_min: 0.34
+    z_max: 0.58
+    estimated: true
+  - center: [0.0, 0.0]
+    size: [2.08, 1.0]
+    yaw: 0.0
+    z_min: 0.58
+    z_max: 0.9
+    estimated: true
+  - center: [-1.07, 0.0]
+    size: [0.06, 0.94]
+    yaw: 0.0
+    z_min: 0.6
+    z_max: 1.18
+    estimated: true
+  - center: [1.07, 0.0]
+    size: [0.06, 0.94]
+    yaw: 0.0
+    z_min: 0.6
+    z_max: 1.18
     estimated: true
 - id: glass_partition
   parts:

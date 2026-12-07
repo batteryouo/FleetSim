@@ -564,16 +564,16 @@
       "id": "cart_part0",
       "type": "box",
       "center": [
-        0.44999999999999996,
-        4.6
+        0.36599999999999994,
+        4.62
       ],
       "size": [
-        0.06,
-        0.06
+        0.1,
+        0.09
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.12,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -581,16 +581,16 @@
       "id": "cart_part1",
       "type": "box",
       "center": [
-        0.44999999999999996,
-        5.0
+        0.36599999999999994,
+        4.9799999999999995
       ],
       "size": [
-        0.06,
-        0.06
+        0.1,
+        0.09
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.12,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -598,16 +598,16 @@
       "id": "cart_part2",
       "type": "box",
       "center": [
-        0.95,
-        4.6
+        0.946,
+        4.62
       ],
       "size": [
-        0.06,
-        0.06
+        0.1,
+        0.09
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.12,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -615,16 +615,16 @@
       "id": "cart_part3",
       "type": "box",
       "center": [
-        0.95,
-        5.0
+        0.946,
+        4.9799999999999995
       ],
       "size": [
-        0.06,
-        0.06
+        0.1,
+        0.09
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.12,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -632,16 +632,50 @@
       "id": "cart_part4",
       "type": "box",
       "center": [
-        0.7,
+        0.6859999999999999,
         4.8
       ],
       "size": [
-        0.6,
-        0.5
+        0.728,
+        0.492
       ],
-      "yaw": 0,
-      "z_min": 0.8,
-      "z_max": 1,
+      "yaw": 0.0,
+      "z_min": 0.12,
+      "z_max": 0.9,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "cart_part5",
+      "type": "box",
+      "center": [
+        0.6819999999999999,
+        4.8229999999999995
+      ],
+      "size": [
+        0.693,
+        0.428
+      ],
+      "yaw": 0.0,
+      "z_min": 0.9,
+      "z_max": 1.08,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "cart_part6",
+      "type": "box",
+      "center": [
+        1.068,
+        4.806
+      ],
+      "size": [
+        0.036,
+        0.346
+      ],
+      "yaw": 0.0,
+      "z_min": 0.745,
+      "z_max": 0.775,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -649,16 +683,16 @@
       "id": "pole_part0",
       "type": "box",
       "center": [
-        4.7,
-        4.8
+        4.54,
+        4.782
       ],
       "size": [
-        0.04,
-        0.04
+        0.331,
+        0.05
       ],
-      "yaw": 0,
-      "z_min": 0.1,
-      "z_max": 1.8,
+      "yaw": -2.882,
+      "z_min": 0.0,
+      "z_max": 0.14,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -666,16 +700,16 @@
       "id": "pole_part1",
       "type": "box",
       "center": [
-        4.7,
-        4.8
+        4.6930000000000005,
+        4.659
       ],
       "size": [
-        0.5,
+        0.33,
         0.05
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.08,
+      "yaw": -1.616,
+      "z_min": 0.0,
+      "z_max": 0.14,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -683,16 +717,84 @@
       "id": "pole_part2",
       "type": "box",
       "center": [
-        4.7,
-        4.8
+        4.861,
+        4.778
       ],
       "size": [
-        0.05,
-        0.5
+        0.334,
+        0.05
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.08,
+      "yaw": -0.279,
+      "z_min": 0.0,
+      "z_max": 0.14,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "pole_part3",
+      "type": "box",
+      "center": [
+        4.807,
+        4.963
+      ],
+      "size": [
+        0.351,
+        0.05
+      ],
+      "yaw": 0.912,
+      "z_min": 0.0,
+      "z_max": 0.14,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "pole_part4",
+      "type": "box",
+      "center": [
+        4.601,
+        4.966
+      ],
+      "size": [
+        0.345,
+        0.05
+      ],
+      "yaw": 2.179,
+      "z_min": 0.0,
+      "z_max": 0.14,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "pole_part5",
+      "type": "box",
+      "center": [
+        4.71,
+        4.84
+      ],
+      "size": [
+        0.04,
+        0.04
+      ],
+      "yaw": 0.0,
+      "z_min": 0.14,
+      "z_max": 2.03,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "pole_part6",
+      "type": "box",
+      "center": [
+        4.73,
+        4.7749999999999995
+      ],
+      "size": [
+        0.26,
+        0.19
+      ],
+      "yaw": 0.0,
+      "z_min": 0.75,
+      "z_max": 1.05,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -717,16 +819,16 @@
       "id": "chair_part0",
       "type": "box",
       "center": [
-        0.44999999999999996,
-        -5.0
+        0.40599999999999997,
+        -4.609999999999999
       ],
       "size": [
-        0.06,
-        0.06
+        0.067,
+        0.62
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.61,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -734,16 +836,16 @@
       "id": "chair_part1",
       "type": "box",
       "center": [
-        0.44999999999999996,
-        -4.6
+        0.46499999999999997,
+        -5.05
       ],
       "size": [
-        0.06,
-        0.06
+        0.05,
+        0.13
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.13,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -751,16 +853,16 @@
       "id": "chair_part2",
       "type": "box",
       "center": [
-        0.95,
-        -5.0
+        0.5579999999999999,
+        -5.2299999999999995
       ],
       "size": [
-        0.06,
-        0.06
+        0.18,
+        0.14
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.05,
+      "z_max": 0.15,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -768,16 +870,16 @@
       "id": "chair_part3",
       "type": "box",
       "center": [
-        0.95,
-        -4.6
+        0.47,
+        -5.0
       ],
       "size": [
-        0.06,
-        0.06
+        0.04,
+        0.22
       ],
-      "yaw": 0,
-      "z_min": 0,
-      "z_max": 0.8,
+      "yaw": 0.0,
+      "z_min": 0.13,
+      "z_max": 0.45,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -785,16 +887,16 @@
       "id": "chair_part4",
       "type": "box",
       "center": [
-        0.7,
-        -4.8
+        0.994,
+        -4.609999999999999
       ],
       "size": [
-        0.6,
-        0.5
+        0.067,
+        0.62
       ],
-      "yaw": 0,
-      "z_min": 0.45,
-      "z_max": 0.55,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.61,
       "kind": "movable",
       "lidar_transparent": false
     },
@@ -802,16 +904,84 @@
       "id": "chair_part5",
       "type": "box",
       "center": [
-        0.7,
-        -4.55
+        0.9349999999999999,
+        -5.05
       ],
       "size": [
-        0.6,
-        0.08
+        0.05,
+        0.13
       ],
-      "yaw": 0,
-      "z_min": 0.5,
-      "z_max": 1,
+      "yaw": 0.0,
+      "z_min": 0.0,
+      "z_max": 0.13,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "chair_part6",
+      "type": "box",
+      "center": [
+        0.842,
+        -5.2299999999999995
+      ],
+      "size": [
+        0.18,
+        0.14
+      ],
+      "yaw": 0.0,
+      "z_min": 0.05,
+      "z_max": 0.15,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "chair_part7",
+      "type": "box",
+      "center": [
+        0.9299999999999999,
+        -5.0
+      ],
+      "size": [
+        0.04,
+        0.22
+      ],
+      "yaw": 0.0,
+      "z_min": 0.13,
+      "z_max": 0.45,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "chair_part8",
+      "type": "box",
+      "center": [
+        0.7,
+        -4.7299999999999995
+      ],
+      "size": [
+        0.52,
+        0.44
+      ],
+      "yaw": 0.0,
+      "z_min": 0.42,
+      "z_max": 0.56,
+      "kind": "movable",
+      "lidar_transparent": false
+    },
+    {
+      "id": "chair_part9",
+      "type": "box",
+      "center": [
+        0.7,
+        -4.4399999999999995
+      ],
+      "size": [
+        0.57,
+        0.22
+      ],
+      "yaw": 0.0,
+      "z_min": 0.56,
+      "z_max": 0.95,
       "kind": "movable",
       "lidar_transparent": false
     },
