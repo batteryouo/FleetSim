@@ -19,6 +19,7 @@ add_library(cadence_kinematics SHARED
   src/godot_kinematics.cpp
   src/godot_lidar.cpp
   src/godot_doors.cpp
+  src/godot_obstacles.cpp
   src/collision.cpp
   src/godot_collision.cpp
   src/pedestrians.cpp

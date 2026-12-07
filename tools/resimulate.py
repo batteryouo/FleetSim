@@ -5,7 +5,7 @@ import sys
 from env import World, ProtocolError, protocol
 from env.recording import frame_from_reply, load_episode, observed_configure
 
-COMPARED = ("robots", "pedestrians", "doors", "events")
+COMPARED = ("robots", "pedestrians", "doors", "events", "obstacles")
 
 def first_difference(recorded, replayed, path=""):
   """Returns (path, recorded, replayed) for the first unequal leaf, or None when equal."""
@@ -31,12 +31,16 @@ def resimulate(path, godot: str | None = None) -> dict | None:
   """Returns None when every frame matches, otherwise {step, field, recorded, replayed}."""
   episode = load_episode(path)
   configure = observed_configure(episode.config)
+  if episode.header["format_version"] == 1 and configure.get("protocol") == 4:
+    configure = {**configure, "protocol": protocol.PROTOCOL_VERSION}
   header = episode.header
   with World.launch(godot) as world:
     world.request(configure)
     reset = protocol.request("reset", seed=header["seed"], poses=header["poses"])
     if "doors" in header:
       reset["doors"] = header["doors"]
+    if "obstacles" in header:
+      reset["obstacles"] = header["obstacles"]
     scans = any("scan" in robot for robot in episode.frames[0]["robots"].values())
     previous = None
     for frame in episode.frames:

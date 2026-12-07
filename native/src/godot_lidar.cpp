@@ -53,13 +53,14 @@ struct Wall {
 }
 
 void CadenceLidar::_bind_methods() {
-  ClassDB::bind_method(D_METHOD("configure", "map", "robot", "frame", "robot_ids"),
-    &CadenceLidar::configure, DEFVAL(Array()));
+  ClassDB::bind_method(D_METHOD("configure", "map", "robot", "frame", "robot_ids", "obstacles"),
+    &CadenceLidar::configure, DEFVAL(Array()), DEFVAL(Array()));
   ClassDB::bind_method(D_METHOD("error"), &CadenceLidar::error);
   ClassDB::bind_method(D_METHOD("scan_batch", "snapshot"), &CadenceLidar::scan_batch);
   ClassDB::bind_method(D_METHOD("close"), &CadenceLidar::close);
 }
-int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, const Basis &frame, const Array &robot_ids) {
+int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, const Basis &frame,
+    const Array &robot_ids, const Array &obstacles) {
   close();
   error_ = "";
   auto fail = [this](Error code, const String &message) {
@@ -117,7 +118,7 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
   int64_t leaf_count = 0;
   for (const Door &door : doors_->doors) leaf_count += door.leaves.size();
   const bool batch = primitives.size() > SINGLE_BOX_MAP_LIMIT
-    || primitives.size() + leaf_count + robot_ids.size() + 1 > body_limit_;
+    || primitives.size() + leaf_count + obstacles.size() + robot_ids.size() + 1 > body_limit_;
   for (int64_t index = 0; index < primitives.size(); ++index) {
     if (primitives[index].get_type() != Variant::DICTIONARY) {
       return invalid();
@@ -152,10 +153,35 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
       batches.push_back({{b.x,b.y,leaf.width+2*CONTACT_TOLERANCE,leaf.thickness,leaf.yaw,0,leaf.height}});
     }
   }
+  first_obstacle_ = batches.size();
+  for (int64_t i = 0; i < obstacles.size(); ++i) {
+    if (obstacles[i].get_type() != Variant::ARRAY) return invalid();
+    const Array obstacle = obstacles[i];
+    if (obstacle.size() != 2 || obstacle[0].get_type() != Variant::STRING ||
+        obstacle[1].get_type() != Variant::ARRAY) return invalid();
+    const Array parts = obstacle[1];
+    if (parts.is_empty()) return invalid();
+    auto &walls = batches.emplace_back();
+    for (int64_t j = 0; j < parts.size(); ++j) {
+      if (parts[j].get_type() != Variant::ARRAY) return invalid();
+      const Array part = parts[j];
+      Wall wall;
+      if (part.size() != 7 || !number(part[0], wall.x) || !number(part[1], wall.y)
+          || !number(part[2], wall.width) || !number(part[3], wall.depth) || !number(part[4], wall.yaw)
+          || !number(part[5], wall.lo) || !number(part[6], wall.hi)) return invalid();
+      walls.push_back(wall);
+    }
+    obstacle_ids_.push_back(obstacle[0]);
+  }
   const int64_t required = static_cast<int64_t>(batches.size()) + robot_ids.size() + 1; // The default area uses a slot.
   if (required > body_limit_) {
-    return fail(ERR_INVALID_PARAMETER, String("Lidar needs {0} Jolt bodies including the default area, exceeding {1} ({2})")
+    if (obstacles.is_empty()) {
+      return fail(ERR_INVALID_PARAMETER, String("Lidar needs {0} Jolt bodies including the default area, exceeding {1} ({2})")
         .format(Array::make(required, JOLT_LIMIT, body_limit_)));
+    }
+    return fail(ERR_INVALID_PARAMETER,
+      String("Lidar needs {0} Jolt bodies ({1} obstacles) including the default area, exceeding {2} ({3})")
+        .format(Array::make(required, obstacles.size(), JOLT_LIMIT, body_limit_)));
   }
   frame_ = frame;
   spec_ = robot.duplicate(true);
@@ -190,8 +216,9 @@ int CadenceLidar::configure(const Dictionary &map, const Dictionary &robot, cons
     }
     walls_.push_back(body);
     const Wall &anchor = walls.front();
-    const bool single_box = walls.size() == 1;
-    const Transform3D transform = single_box
+    const bool movable = walls_.size() > first_obstacle_;
+    const bool single_box = walls.size() == 1 && !movable;
+    const Transform3D transform = movable ? Transform3D() : single_box
       ? frames::wall_to_godot(frame_, anchor.x, anchor.y, anchor.lo + (anchor.hi - anchor.lo) / 2, anchor.yaw)
       : Transform3D(Basis(), frames::point_to_godot(frame_, anchor.x, anchor.y, 0));
     auto &centers = batch_centers.emplace_back();
@@ -353,6 +380,31 @@ TypedArray<Dictionary> CadenceLidar::scan_batch(const Dictionary &snapshot) {
     UtilityFunctions::push_error("Lidar must run in a physics-safe execution context");
     return {};
   }
+  if (!obstacle_ids_.is_empty()) {
+    const Variant entry = snapshot.get("obstacles", {});
+    if (entry.get_type() != Variant::DICTIONARY) return {};
+    const Dictionary obstacles = entry;
+    if (obstacles != obstacle_poses_) {
+      if (obstacles.size() != obstacle_ids_.size()) return {};
+      std::vector<Transform3D> transforms;
+      for (int64_t i = 0; i < obstacle_ids_.size(); ++i) {
+        const Variant value = obstacles.get(obstacle_ids_[i], {});
+        if (value.get_type() != Variant::DICTIONARY) return {};
+        const Dictionary obstacle = value;
+        if (obstacle.get("pose", {}).get_type() != Variant::ARRAY) return {};
+        const Array pose = obstacle["pose"];
+        double x, y, yaw;
+        if (pose.size() != 3 || !number(pose[0], x) || !number(pose[1], y) || !number(pose[2], yaw)) return {};
+        const auto transform = frames::wall_to_godot(frame_, x, y, 0, std::remainder(yaw, 6.283185307179586));
+        if (!transform.is_finite()) return {};
+        transforms.push_back(transform);
+      }
+      for (size_t i = 0; i < transforms.size(); ++i) {
+        server->body_set_state(walls_[first_obstacle_ + i], PhysicsServer3D::BODY_STATE_TRANSFORM, transforms[i]);
+      }
+      obstacle_poses_ = obstacles.duplicate(true);
+    }
+  }
   if (!doors_->doors.empty()) {
     if (snapshot.get("doors", {}).get_type() != Variant::DICTIONARY) return {};
     const Dictionary states = snapshot["doors"];
@@ -470,6 +522,8 @@ void CadenceLidar::close() {
     server->free_rid(bodies[index]);
   }
   walls_.clear();
+  obstacle_ids_.clear();
+  obstacle_poses_ = Dictionary();
   doors_.unref();
   robots_.clear();
   shapes_.clear();

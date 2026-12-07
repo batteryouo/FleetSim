@@ -1,4 +1,4 @@
-# World protocol v4
+# World protocol v5
 
 The World (Godot) and its clients (Python) exchange MessagePack maps over a
 ZeroMQ request-reply connection. The World logic in `sim/world/runtime.gd` sees
@@ -22,7 +22,7 @@ client to another process or machine changes the endpoint, not the World.
 ## Encoding
 
 - Every message is one MessagePack map with string keys. Requests and replies
-  carry `protocol` (integer, `4`) and `type` (string).
+  carry `protocol` (integer, `5`) and `type` (string).
 - Floats are float64. Integers are signed 64-bit; larger values are malformed.
 - `ranges` is MessagePack bin: little-endian float64 values, one per beam.
   `+inf` and `-inf` keep their REP-117 meanings.
@@ -35,8 +35,8 @@ client to another process or machine changes the endpoint, not the World.
 
 | type | Fields | Reply |
 | --- | --- | --- |
-| `configure` | `map`, `robot_specs`, `robots`, `physics_dt`, `physics_steps_per_control`, optional `pedestrians` | `robots`, `physics_dt`, `physics_steps_per_control`, `control_period` |
-| `reset` | `seed`, `poses`, optional `doors` | observation |
+| `configure` | `map`, `robot_specs`, `robots`, `physics_dt`, `physics_steps_per_control`, optional `pedestrians` and `obstacles` | `robots`, `physics_dt`, `physics_steps_per_control`, `control_period` |
+| `reset` | `seed`, `poses`, optional `doors` and `obstacles` | observation |
 | `step` | `step`, `actions`, optional `doors` | observation |
 | `close` | none | none; the World then exits |
 
@@ -45,7 +45,7 @@ client to another process or machine changes the endpoint, not the World.
 - `map`: a compiled version 2 or legacy version 1 REP-103 map.
 - `robot_specs`: spec name to compiled version 1 robot spec.
 - `robots`: ordered array of `{id, spec}`. IDs are unique identifiers matching
-  `^[A-Za-z][A-Za-z0-9_]*$`. Version 4 requires every robot to use the same spec
+  `^[A-Za-z][A-Za-z0-9_]*$`. Every robot must use the same spec
   (`unsupported` otherwise).
 - `physics_dt`: positive kinematics step in seconds.
 - `physics_steps_per_control`: positive integer. One control period is
@@ -57,11 +57,20 @@ client to another process or machine changes the endpoint, not the World.
   Optional `spawn_regions` is a list of unique zone IDs; an empty or omitted
   list spawns at goal nav_points. `avoid_robots` and `observe` are booleans,
   both false by default. Unknown pedestrian fields are rejected.
+- `obstacles`: optional map containing `catalog`, `placements`, and optional
+  `observe` (boolean, default false). `catalog` maps type names, using the robot
+  identifier syntax, to {parts, lidar_transparent}. Parts follow the
+  [catalog part contract](map-spec.md#obstacles-and-catalog). `placements` is an
+  ordered list of {type, count, regions} entries. Type must exist in the catalog,
+  count is a nonnegative integer, and regions is a nonempty list of unique zone
+  IDs. The total count may not exceed 1000. Instances are ordered by placement,
+  with zero-based IDs numbered per type, for example `work_cart_0`. Unknown fields
+  are rejected. Omission or a total count of zero disables obstacles.
 
-When lidar cannot register all map shapes, door leaves and robot bodies, or the required
-body count exceeds Jolt's configured limit, `configure` returns
+When lidar cannot register all shapes or the body count exceeds Jolt's
+configured limit, `configure` returns
 `invalid_argument` with a diagnostic. The previous configuration and episode
-remain usable.
+remain usable. Each configured obstacle reserves one compound body.
 
 A successful `configure` replaces any previous configuration and ends the
 current episode. `reset` requires a configuration; `step` requires an episode.
@@ -73,6 +82,28 @@ geometry or another robot are rejected with `invalid_argument` (see
 every robot is active. Pedestrian spawns, speeds, goals, and pauses derive from
 the seed and pedestrian ID. Failed spawn sampling returns `invalid_argument`
 without changing the previous episode or its random counters.
+
+After checking robot poses, the World places obstacles and then spawns
+pedestrians. `reset` accepts `obstacles`, a map from configured obstacle IDs to
+explicit finite REP-103 poses `[x, y, yaw]`. Explicit poses are placed first and
+may be outside their sampling zones. They obey the same clearance rules as
+sampled poses. Unknown IDs and invalid poses return `invalid_argument`.
+
+Other obstacles are sampled in configured order. Each ID has its own SplitMix64
+stream derived from the seed XOR the FNV-1a hash of its ID. Each attempt selects a
+region uniformly, then a uniform position inside the rotated region and a
+uniform yaw in [-pi, pi). The limit is 4096 attempts per obstacle. A failed
+placement rejects the reset atomically. Independent streams preserve poses when
+other obstacles do not change which attempts are accepted.
+
+Parts must clear map boxes and the robot footprint wherever their closed height
+intervals meet. Each obstacle also has a bounding rectangle aligned with its
+local axes and enclosing every part. This rectangle must clear other obstacle
+rectangles, conservative bounds of door leaf sweeps, all door thresholds
+(including leafless openings), and a 0.6 m radius around every point or door
+nav_point. Geometric contact uses the 1 µm tolerance. A compiled threshold has
+no explicit depth, so placement uses the depth of aligned jambs when available
+and at least 0.04 m otherwise. Corridors may become disconnected.
 
 `step` fields: `step`, the World's current step index, and `actions`, a map from
 every active robot ID to `[v, w]` in m/s and rad/s. Terminated robots must not
@@ -100,12 +131,16 @@ The spec's `lidar.rate_hz` does not schedule scans.
 - `events`: collision events of this request in time order, then configured
   robot order. Each is `{type: "collision", robot, with, other, time}`: `with`
   is `"map"` with a compiled primitive ID in `other`, or `"robot"` with a robot
-  ID, `"door"` with the owning door ID, or `"pedestrian"` with a pedestrian ID. `time` is the episode time of contact in seconds. A contact between two
-  active robots yields one event for each.
+  ID, `"door"` with the owning door ID, `"pedestrian"` with a pedestrian ID, or
+  `"obstacle"` with the owning episode obstacle ID. `time` is the episode time of
+  contact in seconds. A contact between two active robots yields one event for each.
 - `pedestrians`: included only when configured with `observe: true`. Maps IDs
   `pedestrian_0`, `pedestrian_1`, ... in numeric order to `{pose: [x, y, yaw],
   velocity: [vx, vy], legs: [[x, y], [x, y]]}`. This ground truth is optional
   debugging/training information; lidar contains legs regardless of this flag.
+- `obstacles`: included only on reset when `observe` is true and the count is
+  nonzero. Maps obstacle IDs in configured order to {type, pose: [x, y, yaw]}.
+  The episode uses those poses for sensing and collision regardless of this flag.
 
 Poses and scans are ground truth; there is no noise.
 
@@ -161,6 +196,11 @@ whose closed height interval meets the robot's `body` interval, as in map
 validation, and with the discs of other robots. `lidar_transparent` does not
 affect collisions.
 
+Obstacle parts follow the same closed height interval rule and swept contact
+checks as map boxes. Their poses stay fixed throughout an episode. Lidar
+intersects individual part boxes on the compound body, so gaps between
+supports remain visible. `lidar_transparent` is metadata for obstacle types too.
+
 Checks follow the robot's actual arc for the step, so a thin wall or another
 robot or moving leg cannot be skipped at any speed or step length. Separations at or below
 `1e-6` m count as contact, so reported contact poses are at most that far from
@@ -198,7 +238,9 @@ No NavigationServer, RVO worker, engine timing, or wall-clock value advances it.
 
 The navigation body has radius 0.25 m and height interval [0, 1.8] m. Static
 boxes meeting that closed interval block it; a 0.002 m navigation margin is
-added. The navigation grid includes map geometry, goals, and zones, with one
+added. The reset layout overlays obstacle parts meeting [0, 1.8] m on the
+navigation grid and the avoidance geometry. Spawn reachability uses the
+resulting connected components. The grid includes map geometry, goals, and zones, with one
 meter of padding, and is limited to 2000000 cells. Goals without a body-clear
 grid connection reject configure. Unreachable candidate goals are skipped in
 deterministic order; a spawn must connect to at least one goal. Spawns are
@@ -249,12 +291,12 @@ the configuration, episode, and step counter unchanged.
 | code | Meaning |
 | --- | --- |
 | `malformed` | The payload is not a decodable MessagePack map. |
-| `protocol_version` | `protocol` is missing or not 4. |
+| `protocol_version` | `protocol` is missing or not 5. |
 | `unknown_type` | `type` is not a version 4 request. |
 | `invalid_argument` | A field is missing, unknown, or invalid. |
 | `invalid_state` | `reset` before `configure`, `step` before `reset`, or `step` after every robot terminated. |
 | `step_mismatch` | `step` differs from the World's step index. |
-| `unsupported` | Valid but not supported in version 4, such as mixed robot specs. |
+| `unsupported` | Valid but unsupported, such as mixed robot specs. |
 | `internal` | A World component failed; the World state is unchanged. |
 
 ## Determinism
@@ -287,6 +329,11 @@ The typed reply exposes `observation.pedestrians` as a dictionary of
 `PedestrianObservation`, or `None` when ground truth is disabled. Reset and
 step never accept pedestrian controls.
 
+Pass `obstacles={"catalog": catalog, "placements": placements, "observe": True}` to `World.configure` and optional
+`obstacles={"work_cart_0": (x, y, yaw)}` to `World.reset`. `env.obstacles.load_catalog` loads the movable
+entries from the YAML catalog. The typed reply exposes `observation.obstacles` as a
+dictionary of `ObstacleObservation` on observed resets, or `None`.
+
 `World.launch(recorder=EpisodeRecorder(directory))` records every episode with
 an incident index without changing the replies the caller sees; see
 `docs/recording.md`.
@@ -297,9 +344,10 @@ World started elsewhere. Error replies raise `env.ProtocolError` with the code.
 `World.request` sends a raw protocol map; successful `configure`, `reset`, and
 `step` replies still update the client's robot IDs, active robots, and step index.
 
-## Not in version 4
+## Not in version 5
 
-Elevators, automatic triggers, pushing, door-to-door contact and World-driven
+Elevators, automatic triggers, pushing or moving obstacles during an episode,
+door-to-door contact and World-driven
 visual animation are outside this version. Permissions, ownership and queues
 belong to Python. Pedestrians cannot command doors.
 
@@ -313,4 +361,5 @@ Version 2 adds collisions to version 1: contact rejection in `reset`, actions
 for active robots only, `terminated`, and collision events.
 Version 3 adds optional seeded pedestrians, moving leg collision and lidar,
 and opt-in pedestrian ground truth. Version 4 adds door commands, collisions and
-state. Protocol versions 1 through 3 are rejected.
+state. Version 5 adds per-episode obstacle placement, contact, sensing, routing,
+and opt-in obstacle ground truth. Protocol versions 1 through 4 are rejected.

@@ -15,6 +15,8 @@ func advance(robots: PackedFloat64Array, active: PackedByteArray, dt: float) -> 
   return implementation.call("advance", robots, active, dt)
 func reset_doors(doors: RefCounted) -> void:
   implementation.call("reset_doors", doors)
+func set_obstacles(obstacles: RefCounted, layout: Dictionary) -> void:
+  implementation.call("set_obstacles", obstacles, layout)
 func advance_doors(doors: RefCounted, robots: PackedFloat64Array, active: PackedByteArray, dt: float) -> bool:
   return implementation.call("advance_doors", doors, robots, active, dt)
 func legs() -> PackedFloat64Array:

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from env.protocol import ProtocolError
+from env.obstacles import load_catalog
 from env.world import SIM_DIR, World
 from tools.m3_fixtures import compiled, robot_spec, wall
 
@@ -69,3 +70,25 @@ class LidarCapacityTests(unittest.TestCase):
       observation = world.step({"r": [0.0, 0.0]})
       self.assertEqual(observation.step, 1)
       self.assertAlmostEqual(observation.robots["r"].scan.ranges[1], 0.99, delta=1e-5)
+
+  def test_compound_obstacles_use_one_body_each(self):
+    project = self.directory / "sim"
+    project.mkdir()
+    for part in ("bridge", "native", "robots", "sensors", "transport", "world"):
+      shutil.copytree(SIM_DIR / part, project / part)
+    settings = (SIM_DIR / "project.godot").read_text(encoding="utf-8")
+    (project / "project.godot").write_text(settings.replace("[physics]", "[physics]\n\n"
+      "jolt_physics_3d/limits/max_bodies=8"), encoding="utf-8")
+    scene = compiled(self.directory, [wall("wall", 1.2, 0, .02, 1)], "near_wall")
+    scene["annotations"].append(dict(kind="zone", id="park", center=[5, 5], size=[5, 5], yaw=0))
+    catalog = load_catalog(SIM_DIR.parent / "spec/obstacles/catalog.yaml")
+    options = dict(catalog=catalog, placements=[dict(type="work_cart", count=5, regions=["park"])])
+    with patch("env.world.SIM_DIR", project):
+      world = World.launch()
+    with world:
+      world.configure(scene, self.robot, self.poses, obstacles=options)
+      world.reset(2, self.poses)
+      options["placements"][0]["count"] = 6
+      with self.assertRaisesRegex(ProtocolError, r"9 Jolt bodies \(6 obstacles\).*max_bodies"):
+        world.configure(scene, self.robot, self.poses, obstacles=options)
+      self.assertEqual(world.step({"r": [0, 0]}).step, 1)

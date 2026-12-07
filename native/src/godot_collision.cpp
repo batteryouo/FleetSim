@@ -36,6 +36,7 @@ bool finite(const PackedFloat64Array &values) {
 
 void CadenceCollision::_bind_methods() {
   ClassDB::bind_method(D_METHOD("set_doors", "doors"), &CadenceCollision::set_doors);
+  ClassDB::bind_method(D_METHOD("set_episode", "doors", "obstacles", "layout"), &CadenceCollision::set_episode);
   ClassDB::bind_method(D_METHOD("configure", "map", "robot"), &CadenceCollision::configure);
   ClassDB::bind_method(D_METHOD("contacts", "states"), &CadenceCollision::contacts);
   ClassDB::bind_method(D_METHOD("sweep", "states", "end_states", "velocities", "active", "dt", "legs"),
@@ -91,6 +92,8 @@ int CadenceCollision::configure(const Dictionary &map, const Dictionary &robot) 
   body_lo_ = body_lo;
   body_hi_ = body_hi;
   door_ids_.clear();
+  obstacle_ids_.clear();
+  obstacle_boxes_.clear();
   hits_legs_ = body_lo <= LEG_HEIGHT && body_hi >= 0;
   ids_ = ids;
   configured_ = true;
@@ -108,19 +111,47 @@ void CadenceCollision::set_doors(const Ref<CadenceDoors> &doors) {
       door_ids_.push_back(doors->ids[i]);
     }
   }
+  boxes.insert(boxes.end(), obstacle_boxes_.begin(), obstacle_boxes_.end());
   combined_ = StaticGeometry(std::move(boxes));
   combined_.overlay(geometry_);
+}
+void CadenceCollision::set_episode(const Ref<CadenceDoors> &doors, const Ref<CadenceObstacles> &obstacles,
+    const Dictionary &layout) {
+  obstacle_boxes_.clear();
+  obstacle_ids_.clear();
+  if (obstacles.is_valid() && !layout.is_empty()) {
+    for (const auto &obstacle : obstacles->geometry(layout)) {
+      for (const auto &part : obstacle.parts) {
+        if (part.lo > body_hi_ || part.hi < body_lo_) continue;
+        obstacle_boxes_.push_back(part.box);
+        obstacle_ids_.push_back(obstacle.id);
+      }
+    }
+  }
+  set_doors(doors);
 }
 Array CadenceCollision::contacts_to_array(const std::vector<Contact> &contacts) const {
   Array result;
   for (const Contact &contact : contacts) {
     Dictionary item;
     item["robot"] = static_cast<int64_t>(contact.robot);
-    const bool door = !contact.with_pedestrian && !contact.with_robot && contact.other >= size_t(ids_.size());
-    item["with"] = door ? "door" : contact.with_pedestrian ? "pedestrian" : (contact.with_robot ? "robot" : "map");
-    item["other"] = door ? Variant(door_ids_[contact.other-ids_.size()]) :
-      contact.with_pedestrian ? Variant("pedestrian_" + String::num_uint64(contact.other))
-      : (contact.with_robot ? Variant(static_cast<int64_t>(contact.other)) : Variant(ids_[static_cast<int64_t>(contact.other)]));
+    const int64_t index = static_cast<int64_t>(contact.other);
+    if (contact.with_pedestrian) {
+      item["with"] = "pedestrian";
+      item["other"] = "pedestrian_" + String::num_uint64(contact.other);
+    } else if (contact.with_robot) {
+      item["with"] = "robot";
+      item["other"] = index;
+    } else if (index < ids_.size()) {
+      item["with"] = "map";
+      item["other"] = ids_[index];
+    } else if (index < ids_.size() + door_ids_.size()) {
+      item["with"] = "door";
+      item["other"] = door_ids_[index - ids_.size()];
+    } else {
+      item["with"] = "obstacle";
+      item["other"] = obstacle_ids_[index - ids_.size() - door_ids_.size()];
+    }
     item["time"] = contact.time;
     result.push_back(item);
   }

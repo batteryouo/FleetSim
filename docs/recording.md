@@ -4,7 +4,7 @@ Training and demonstrations run the World headless. `env.EpisodeRecorder`
 stores episodes compactly with an index of incidents, so a replay viewer can
 jump straight to them and an episode can be re-simulated from its seed and
 actions. Recording is opt-in and lives entirely in the Python client; the World
-and protocol v4 are unchanged.
+receives ordinary protocol v5 requests.
 
 ## Usage
 
@@ -27,14 +27,17 @@ The recorder hooks `World.request`, so raw requests are recorded too. Attach it
 before `configure`; a reset without a recorded configuration raises
 `RuntimeError`.
 
-## Pedestrian ground truth
+## Optional ground truth
 
 Episodes always contain pedestrian poses. When a configure request enables
 pedestrians with `observe` absent or `false`, the recorder sends `observe: true` and
 removes `pedestrians` from every reply before the caller sees it, so raw replies
 and typed observations match an unrecorded run. Observation does not affect the
 simulation. Other `observe` values are sent unchanged for the World to
-validate. The stored configuration is the caller's original request.
+validate. Obstacle options follow the same observe rule. If obstacles are
+configured, the recorder stores their poses on the reset frame and removes
+them from the caller's reply when observation was disabled. The stored
+configuration is the caller's original request.
 
 ## Directory layout
 
@@ -57,8 +60,8 @@ episode file.
 
 ## Header and frames
 
-Header: `format` (`"fleetsim-episode"`), `format_version` (1), `protocol` (4),
-`config`, `seed`, the reset `poses`, and the reset `doors` layout when given.
+Header: `format` (`"fleetsim-episode"`), `format_version` (2), `protocol` (5),
+`config`, `seed`, the reset `poses`, and any explicit reset `doors` and `obstacles`.
 
 Frame: `step`, `time`, `robots` (`pose`, `velocity`, `terminated`, plus `scan`
 when `include_scans` is true), `pedestrians` (`pose`, `velocity`, `legs`) when
@@ -72,6 +75,10 @@ wall-clock values, so a repeated run writes byte-identical episodes.
 `load_episode` expands `doors` so every returned frame holds all doors.
 Scans are off by default because they dominate the size and re-simulation
 reproduces them.
+
+When configured, `obstacles` appears only on the reset frame, with IDs mapped to
+{type, pose: [x, y, yaw]}. The loader and viewer also accept version 1 episodes,
+which contain no obstacle poses.
 
 ## Incident index
 
@@ -105,7 +112,9 @@ to three seconds before the next or previous incident and follow its robot.
 so truncated episodes still show markers. `--check PATH` writes a JSON snapshot
 of the scene at `--time` and exits, for headless tests. Site-specific visuals
 can subclass the viewer and override `build_static` and `build_doors`, or reuse
-its static `read_episode` and `derive_incidents` and its `Timeline` control.
+its static `read_episode` and `derive_incidents` and its `Timeline` control. The viewer draws
+obstacles using the configured catalog, the reset poses and a separate color.
+The headless snapshot lists each obstacle's part centers, sizes and yaws in REP-103.
 
 ## Re-simulation
 
@@ -113,8 +122,9 @@ its static `read_episode` and `derive_incidents` and its `Timeline` control.
 python -m tools.resimulate runs/eval/episodes/000001.msgpack
 ```
 
-Re-runs the stored configuration, seed, reset poses and door layout, then every
-recorded action and door command. It compares robots, pedestrians, doors and
+Re-runs the stored configuration, seed, reset poses, door layout and explicit
+obstacle overrides, then every recorded action and door command. It compares
+robots, pedestrians, doors, obstacles and
 events exactly, prints `identical` and exits 0, or prints the first divergent
 step and field and exits 1. Scans are compared when the episode recorded them. Determinism holds only on the same build and
 machine (see `docs/protocol.md`), so keep full episodes when results must

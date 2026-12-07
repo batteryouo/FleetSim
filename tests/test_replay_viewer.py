@@ -9,9 +9,10 @@ import unittest
 import yaml
 
 from assets.build import compile_map
-from env import EpisodeRecorder, World, load_episode
+from env import EpisodeRecorder, World, load_episode, protocol
 from env.world import SIM_DIR, find_godot
 from test_milestone8 import fixture
+from test_milestone9 import CATALOG, layout, placement, zone
 from tools.m3_fixtures import robot_spec
 from tools.replay import choose
 
@@ -94,6 +95,35 @@ class ReplayViewerTests(unittest.TestCase):
       [(e["kind"], e["step"], e["robot"]) for e in self.episode.index["events"]])
     self.assertIn("mark", [e["kind"] for e in scene["events"]])
     self.assertIn("collision", [e["kind"] for e in scene["events"]])
+  def test_obstacle_part_transforms_and_legacy_episode(self):
+    start = {"r": [-4, -2, 0]}
+    scene = layout(annotations=[zone("park", 2, 2, 3, 3)])
+    robot = robot_spec()
+    robot["lidar"]["beam_count"] = 3
+    initial = [2, 2, .7]
+    recorder = EpisodeRecorder(self.folder / "obstacles")
+    with World.launch(recorder=recorder) as world:
+      world.configure(scene, robot, start, obstacles=placement(("work_cart", 1, "park")))
+      world.reset(7, start, obstacles={"work_cart_0": initial})
+      world.step({"r": [0, 0]})
+    path = self.folder / "obstacles" / "episodes" / "000001.msgpack"
+    first = self.check(0, path)["obstacles"]["work_cart_0"]
+    self.assertEqual(first, self.check(.1, path)["obstacles"]["work_cart_0"])
+    self.assertEqual(len(first), len(CATALOG["work_cart"]["parts"]))
+    for source, shown in zip(CATALOG["work_cart"]["parts"], first):
+      x, y = source["center"]
+      c, s = math.cos(initial[2]), math.sin(initial[2])
+      expected = [initial[0] + c*x - s*y, initial[1] + s*x + c*y, (source["z_min"] + source["z_max"])/2]
+      self.assertEqual(len(shown["center"]), 3)
+      for a, b in zip(shown["center"], expected):
+        self.assertAlmostEqual(a, b, delta=TOLERANCE)
+      for a, b in zip(shown["size"], [*source["size"], source["z_max"] - source["z_min"]]):
+        self.assertAlmostEqual(a, b, delta=TOLERANCE)
+      self.assertAlmostEqual(shown["yaw"], initial[2] + source["yaw"], delta=TOLERANCE)
+    legacy = self.path.with_name("legacy.msgpack")
+    legacy.write_bytes(b"".join(protocol.encode(frame) for frame in [
+      dict(self.episode.header, format_version=1, protocol=4), *self.episode.frames]))
+    self.assertEqual(self.check(.1, legacy)["obstacles"], {})
   def test_truncated_episode_and_bad_input(self):
     truncated = self.folder / "run" / "episodes" / "000002.msgpack"
     truncated.write_bytes(self.path.read_bytes()[:-7])

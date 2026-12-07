@@ -10,6 +10,7 @@ from assets.build import compile_map
 from env import EpisodeRecorder, World, list_episodes, load_episode, protocol
 from env.recording import observed_configure
 from test_milestone8 import fixture
+from test_milestone9 import placement, zone
 from tools.m3_fixtures import robot_spec
 from tools.resimulate import resimulate
 
@@ -29,10 +30,10 @@ class RecordingTests(unittest.TestCase):
     path.write_text(yaml.safe_dump(fixture()), encoding="utf-8")
     self.map = compile_map(path)
     self.map["annotations"].append(dict(kind="zone", label="Spawn", id="spawn", center=[-3, 0], size=[1, 1], yaw=0))
-  def world(self, recorder=None, pedestrians=CROWD):
+  def world(self, recorder=None, pedestrians=CROWD, obstacles=None):
     world = World.launch(recorder=recorder)
     self.addCleanup(world.close)
-    world.configure(self.map, self.robot, ["r"], .1, 1, pedestrians=pedestrians)
+    world.configure(self.map, self.robot, ["r"], .1, 1, pedestrians=pedestrians, obstacles=obstacles)
     return world
   def crowd_episode(self, world, steps=40):
     observations = [world.reset(2, {"r": [-4, -2, 0]})]
@@ -128,12 +129,45 @@ class RecordingTests(unittest.TestCase):
     frames = load_episode(self.folder / "run" / "episodes" / "000001.msgpack").frames
     self.assertEqual([frame["actions"]["r"][0] for frame in frames[1:]], [.1, .2])
   def test_only_valid_observe_values_are_rewritten(self):
-    for options in ({}, {"observe": False}):
-      message = {"type": "configure", "pedestrians": options}
-      self.assertIs(observed_configure(message)["pedestrians"]["observe"], True)
-    for options in ({"observe": 0}, {"observe": None}, {"observe": ""}, [], None):
-      message = {"type": "configure", "pedestrians": options}
-      self.assertIs(observed_configure(message), message)
+    for kind in ("pedestrians", "obstacles"):
+      for options in ({}, {"observe": False}):
+        message = {"type": "configure", kind: options}
+        self.assertIs(observed_configure(message)[kind]["observe"], True)
+      for options in ({"observe": 0}, {"observe": None}, {"observe": ""}, [], None):
+        message = {"type": "configure", kind: options}
+        self.assertIs(observed_configure(message), message)
+  def test_hidden_obstacle_poses_are_stored_and_resimulated(self):
+    self.map["annotations"].append(zone("park", -3, 2, 2, 2))
+    config = placement(("work_cart", 2, "park"), observe=False)
+    world = self.world(self.recorder("obstacles", include_scans=True), obstacles=config)
+    explicit = {"work_cart_1": [-4, 2, .2]}
+    self.assertIsNone(world.reset(18, {"r": [-4, -2, 0]}, obstacles=explicit).obstacles)
+    self.assertIsNone(world.step(STOP).obstacles)
+    world.close()
+    path = self.folder / "obstacles" / "episodes" / "000001.msgpack"
+    episode = load_episode(path)
+    self.assertEqual(episode.header["format_version"], 2)
+    self.assertEqual(episode.header["obstacles"], explicit)
+    self.assertEqual(episode.frames[0]["obstacles"]["work_cart_1"]["pose"], explicit["work_cart_1"])
+    self.assertIn("work_cart_0", episode.frames[0]["obstacles"])
+    self.assertNotIn("obstacles", episode.frames[1])
+    self.assertIsNone(resimulate(path))
+    episode.frames[0]["obstacles"]["work_cart_0"]["pose"][2] += .1
+    path.write_bytes(b"".join(protocol.encode(item) for item in [episode.header, *episode.frames]))
+    self.assertTrue(resimulate(path)["field"].startswith("obstacles.work_cart_0.pose"))
+  def test_version_one_episode_still_loads_and_resimulates(self):
+    world = self.world(self.recorder("legacy"))
+    self.crowd_episode(world, 3)
+    world.close()
+    path = self.folder / "legacy" / "episodes" / "000001.msgpack"
+    episode = load_episode(path)
+    config = path.parent.parent / "configs" / f"{episode.header['config']}.msgpack"
+    config.write_bytes(protocol.encode(dict(episode.config, protocol=4)))
+    header = dict(episode.header, format_version=1, protocol=4)
+    path.write_bytes(b"".join(protocol.encode(item) for item in [header, *episode.frames]))
+    path.with_suffix(".json").unlink()
+    self.assertEqual(load_episode(path).index["format_version"], 1)
+    self.assertIsNone(resimulate(path))
   def test_mark_and_keep_validation(self):
     with self.assertRaises(ValueError):
       self.recorder("bad", keep="some")

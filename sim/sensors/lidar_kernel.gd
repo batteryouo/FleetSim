@@ -5,7 +5,7 @@ const EXTENSION_PATH := "res://native/cadence.gdextension"
 var _implementation: RefCounted
 var _error := ""
 
-func configure(compiled_map: Dictionary, robot_spec: Dictionary, robot_ids: Array = []) -> Error:
+func configure(compiled_map: Dictionary, robot_spec: Dictionary, robot_ids: Array = [], obstacles: Array = []) -> Error:
   close()
   _error = "Lidar requires Jolt Physics and the Cadence native extension"
   if ProjectSettings.get_setting("physics/3d/physics_engine") != "Jolt Physics":
@@ -20,7 +20,7 @@ func configure(compiled_map: Dictionary, robot_spec: Dictionary, robot_ids: Arra
     push_error("The loaded extension did not register CadenceLidar. Rebuild the extension with CMake")
     return ERR_UNAVAILABLE
   _implementation = ClassDB.instantiate("CadenceLidar")
-  var result: Error = _implementation.call("configure", compiled_map, robot_spec, Frames.basis_to_godot(), robot_ids)
+  var result: Error = _implementation.call("configure", compiled_map, robot_spec, Frames.basis_to_godot(), robot_ids, obstacles)
   _error = _implementation.call("error")
   return result
 

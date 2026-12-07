@@ -136,8 +136,12 @@ StaticGeometry::StaticGeometry(std::vector<Box> boxes) : boxes_(std::move(boxes)
   }
   origin_x_ = low_x;
   origin_y_ = low_y;
-  columns_ = static_cast<std::int64_t>((high_x - low_x) / CELL_SIZE) + 1;
-  rows_ = static_cast<std::int64_t>((high_y - low_y) / CELL_SIZE) + 1;
+  const double columns = std::floor((high_x - low_x) / CELL_SIZE) + 1;
+  const double rows = std::floor((high_y - low_y) / CELL_SIZE) + 1;
+  // Sparse layouts can put valid episode boxes far apart. Bound grid memory and scan their AABBs instead.
+  if (columns * rows > 2000000) return;
+  columns_ = static_cast<std::int64_t>(columns);
+  rows_ = static_cast<std::int64_t>(rows);
   cells_.resize(static_cast<std::size_t>(columns_ * rows_));
   stamps_.assign(boxes_.size(), 0);
   for (std::size_t index = 0; index < boxes_.size(); ++index) {
@@ -158,6 +162,13 @@ void StaticGeometry::candidates(double x, double y, double reach, std::vector<st
   const size_t offset = base_ ? base_->boxes_.size() : 0;
   const size_t first = output.size();
   if (boxes_.empty()) {
+    return;
+  }
+  if (cells_.empty()) {
+    for (size_t index = 0; index < boxes_.size(); ++index) {
+      if (min_x_[index] <= x + reach && max_x_[index] >= x - reach
+          && min_y_[index] <= y + reach && max_y_[index] >= y - reach) output.push_back(offset + index);
+    }
     return;
   }
   const auto clamp_cell = [](double value, std::int64_t limit) {

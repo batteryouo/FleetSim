@@ -121,8 +121,9 @@ class World:
     """Robots that have not terminated in the current episode, in configured order."""
     return list(self._active)
   def configure(self, map_data: dict, robot_spec: dict, robot_ids, physics_dt: float = 0.01,
-                physics_steps_per_control: int = 10, pedestrians: dict | None = None) -> dict:
-    """Configures the World, optionally enabling World-owned pedestrians.
+                physics_steps_per_control: int = 10, pedestrians: dict | None = None,
+                obstacles: dict | None = None) -> dict:
+    """Configures the World, optionally enabling pedestrians and movable obstacles.
 
     The defaults give a 10 Hz control period of ten 0.01 s physics steps.
     """
@@ -131,17 +132,22 @@ class World:
       raise ValueError("physics_steps_per_control must be a positive integer")
     robots = [{"id": robot_id, "spec": robot_spec["id"]} for robot_id in robot_ids]
     options = {} if pedestrians is None else {"pedestrians": pedestrians}
+    if obstacles is not None:
+      options["obstacles"] = obstacles
     reply = self.request(protocol.request(
       "configure", map=map_data, robot_specs={robot_spec["id"]: robot_spec}, robots=robots,
       physics_dt=float(physics_dt), physics_steps_per_control=steps, **options))
     return reply
-  def reset(self, seed: int, poses: dict, doors: protocol.DoorLayout | None = None) -> protocol.Observation:
-    """Starts an episode with zero velocities; `poses` maps every robot id to (x, y, yaw)."""
+  def reset(self, seed: int, poses: dict, doors: protocol.DoorLayout | None = None,
+            obstacles: dict | None = None) -> protocol.Observation:
+    """Starts an episode with robot poses and optional explicit obstacle poses."""
     if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= protocol.MAX_SEED:
       raise ValueError("seed must be an integer in [0, 2**63 - 1]")
     message = protocol.request("reset", seed=seed, poses=self._per_robot(poses, 3, "pose", self._robots))
     if doors is not None:
       message["doors"] = doors
+    if obstacles is not None:
+      message["obstacles"] = obstacles
     return protocol.observation(self.request(message))
   def step(self, actions: dict, doors: protocol.DoorCommands | None = None) -> protocol.Observation:
     """Advances one control period; `actions` maps every active robot id to (v, w)."""

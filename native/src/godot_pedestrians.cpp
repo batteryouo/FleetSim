@@ -31,11 +31,23 @@ bool finite(const PackedFloat64Array &values) {
 }
 String identifier(std::size_t index) { return "pedestrian_" + String::num_uint64(index); }
 }
+std::vector<Box> CadencePedestrians::episode_boxes(const CadenceDoors &doors) const {
+  auto boxes = doors.obstacles();
+  if (obstacle_boxes_) boxes.insert(boxes.end(), obstacle_boxes_->begin(), obstacle_boxes_->end());
+  return boxes;
+}
+void CadencePedestrians::set_obstacles(const Ref<CadenceObstacles> &obstacles, const Dictionary &layout) {
+  auto boxes = std::make_shared<std::vector<Box>>();
+  for (const auto &obstacle : obstacles->geometry(layout))
+    for (const auto &part : obstacle.parts)
+      if (part.lo <= 1.8 && part.hi >= 0) boxes->push_back(part.box);
+  obstacle_boxes_ = std::move(boxes);
+}
 void CadencePedestrians::reset_doors(const Ref<CadenceDoors> &doors) {
   if (configured_ && doors.is_valid()) {
     std::vector<bool> passable;
     for (const Door &door : doors->doors) passable.push_back(door.fraction == 1);
-    simulation_.set_doors(doors->obstacles(),true,false,passable);
+    simulation_.set_doors(episode_boxes(*doors.ptr()),true,false,passable);
   }
 }
 bool CadencePedestrians::advance_doors(const Ref<CadenceDoors> &doors, const PackedFloat64Array &robots,
@@ -45,11 +57,12 @@ bool CadencePedestrians::advance_doors(const Ref<CadenceDoors> &doors, const Pac
       || !doors->advance(robots,active,disc_,simulation_,dt,opened)) return false;
   std::vector<bool> passable;
   for (const Door &door : doors->doors) passable.push_back(door.fraction == 1);
-  simulation_.set_doors(doors->obstacles(),false,opened,passable);
+  simulation_.set_doors(episode_boxes(*doors.ptr()),false,opened,passable);
   return true;
 }
 void CadencePedestrians::_bind_methods() {
   ClassDB::bind_method(D_METHOD("reset_doors","doors"), &CadencePedestrians::reset_doors);
+  ClassDB::bind_method(D_METHOD("set_obstacles", "obstacles", "layout"), &CadencePedestrians::set_obstacles);
   ClassDB::bind_method(D_METHOD("advance_doors","doors","robots","active","dt"), &CadencePedestrians::advance_doors);
   ClassDB::bind_method(D_METHOD("configure", "map", "robot", "options"), &CadencePedestrians::configure);
   ClassDB::bind_method(D_METHOD("fork"), &CadencePedestrians::fork);
@@ -63,6 +76,7 @@ int CadencePedestrians::configure(const Dictionary &map, const Dictionary &robot
   const auto profile = OS::get_singleton()->get_environment("CADENCE_ROUTE_PROFILE").utf8();
   routing_profile(profile.get_data());
   configured_ = false;
+  obstacle_boxes_.reset();
   const auto invalid = [&](const String &message) { error_ = message; return ERR_INVALID_PARAMETER; };
   const Array keys = options.keys();
   for (int64_t i = 0; i < keys.size(); ++i) {
@@ -190,6 +204,7 @@ Ref<CadencePedestrians> CadencePedestrians::fork() const {
   Ref<CadencePedestrians> candidate;
   candidate.instantiate();
   candidate->simulation_ = simulation_;
+  candidate->obstacle_boxes_ = obstacle_boxes_;
   candidate->disc_ = disc_;
   candidate->configured_ = configured_;
   return candidate;

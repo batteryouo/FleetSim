@@ -18,6 +18,7 @@ const LEG_HEIGHT := .85
 const PALETTE := [Color(.15, .45, .9), Color(.95, .75, .1), Color(.1, .7, .7), Color(.8, .3, .7), Color(.4, .8, .2)]
 const TERMINATED_COLOR := Color(.9, .15, .15)
 const DOOR_COLOR := Color(.35, .55, .85)
+const OBSTACLE_COLOR := Color(.32, .69, .39)
 const BLOCKED_COLOR := Color(1, .55, .1)
 const HELP := """Space  play / pause        Left / Right  step (Shift: 10 steps)
 Up / Down  speed             N / P  next / previous incident
@@ -53,6 +54,7 @@ var camera: Camera3D
 var robot_nodes := {}
 var robot_materials := {}
 var leaf_nodes := {}
+var obstacle_transforms := {}
 var door_materials := {}
 var pedestrian_bodies: MultiMeshInstance3D
 var pedestrian_legs: MultiMeshInstance3D
@@ -117,12 +119,13 @@ func _initialize() -> void:
     return
   build_tracks()
   derive_events()
-  compute_bounds()
   world = Node3D.new()
   world.name = "Replay"
   root.add_child(world)
   build_environment()
   build_static()
+  build_obstacles()
+  compute_bounds()
   build_doors()
   build_agents()
   build_camera()
@@ -171,7 +174,7 @@ static func read_episode(path: String) -> Dictionary:
     return {"error": "Invalid episode %s: %s" % [path, codec.error]}
   if values.size() < 2 or not values[0] is Dictionary or values[0].get("format") != "fleetsim-episode":
     return {"error": "Not a recorded episode with at least one frame: " + path}
-  if values[0].get("format_version") != 1:
+  if values[0].get("format_version") not in [1, 2]:
     return {"error": "Unsupported episode format version in " + path}
   var config_path := path.get_base_dir().path_join("../configs/%s.msgpack" % values[0]["config"]).simplify_path()
   var config = codec.decode(FileAccess.get_file_as_bytes(config_path))
@@ -292,6 +295,14 @@ func compute_bounds() -> void:
     var reach := Vector2(primitive["size"][0], primitive["size"][1]).length() / 2
     points.append(Vector2(primitive["center"][0] - reach, primitive["center"][1] - reach))
     points.append(Vector2(primitive["center"][0] + reach, primitive["center"][1] + reach))
+  var to_rep103 := Frames.basis_to_godot().transposed()
+  for parts in obstacle_transforms.values():
+    for transform: Transform3D in parts:
+      var center := to_rep103 * transform.origin
+      var shape := (to_rep103 * transform.basis.get_scale()).abs()
+      var reach := Vector2(shape.x, shape.y).length() / 2
+      points.append(Vector2(center.x - reach, center.y - reach))
+      points.append(Vector2(center.x + reach, center.y + reach))
   for tracks in [robot_tracks, pedestrian_tracks]:
     var width := 3 if tracks == robot_tracks else 7
     for id in tracks:
@@ -320,6 +331,24 @@ func add_boxes(transforms: Array[Transform3D], color: Color) -> void:
   instance.multimesh = multimesh
   instance.material_override = material(color)
   world.add_child(instance)
+
+func build_obstacles() -> void:
+  var catalog: Dictionary = config.get("obstacles", {}).get("catalog", {})
+  var obstacles: Dictionary = frames[0].get("obstacles", {})
+  var transforms: Array[Transform3D] = []
+  for id in obstacles:
+    var data: Dictionary = obstacles[id]
+    var pose: Array = data["pose"]
+    var yaw := float(pose[2])
+    var parts: Array[Transform3D] = []
+    for part in catalog[data["type"]]["parts"]:
+      var center := Vector2(float(part["center"][0]), float(part["center"][1])).rotated(yaw)
+      parts.append(box_transform([float(pose[0]) + center.x, float(pose[1]) + center.y],
+        part["size"], yaw + float(part["yaw"]), float(part["z_min"]), float(part["z_max"])))
+    obstacle_transforms[id] = parts
+    transforms.append_array(parts)
+  if not transforms.is_empty():
+    add_boxes(transforms, OBSTACLE_COLOR)
 
 func build_doors() -> void:
   for id in doors:
@@ -685,7 +714,17 @@ func write_check(path: String) -> void:
   for id in pedestrian_ids:
     var state := sample(pedestrian_tracks[id], 7, at, [2])
     pedestrians[id] = [state[0], state[1]]
+  var obstacles := {}
+  var to_rep103 := Frames.basis_to_godot().transposed()
+  for id in obstacle_transforms:
+    var parts := []
+    for transform: Transform3D in obstacle_transforms[id]:
+      var center := to_rep103 * transform.origin
+      var shape := (to_rep103 * transform.basis.get_scale()).abs()
+      parts.append({"center": [center.x, center.y, center.z], "size": [shape.x, shape.y, shape.z],
+        "yaw": transform.basis.orthonormalized().get_euler().y})
+    obstacles[id] = parts
   var snapshot := {"frames": frames.size(), "duration": duration, "period": period, "clock": clock,
     "primitives": config["map"]["primitives"].size(), "robots": robots, "leaves": leaves,
-    "pedestrians": pedestrians, "events": events}
+    "pedestrians": pedestrians, "events": events, "obstacles": obstacles}
   FileAccess.open(path, FileAccess.WRITE).store_string(JSON.stringify(snapshot))

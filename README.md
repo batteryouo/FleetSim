@@ -194,7 +194,8 @@ Milestone 8 adds World-owned door leaves. Compare bare, open and cycling doors
 with `python -m tools.benchmark_m8`. The benchmark reports median and 5th/95th
 percentile round trips and flags median overhead above 20%.
 
-See [World protocol v4](docs/protocol.md) for messages, collisions, errors, and a
+See [World protocol v5](docs/protocol.md) for per-episode movable obstacles,
+messages, collisions, errors, and a
 Python example.
 
 To run only the headless ray check against the generated map:

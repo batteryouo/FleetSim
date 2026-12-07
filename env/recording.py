@@ -11,21 +11,22 @@ import msgpack
 from env import protocol
 
 FORMAT = "fleetsim-episode"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 INCIDENT_KINDS = ("collision", "termination", "door_blocked", "mark")
 KEEP_MODES = ("all", "incidents")
 
-def hides_pedestrians(message: dict) -> bool:
-  """True when a configure request enables pedestrians with `observe` absent or false.
+def _hidden_observations(message: dict) -> tuple:
+  if message.get("type") != "configure":
+    return ()
+  return tuple(name for name in ("pedestrians", "obstacles")
+               if isinstance(options := message.get(name), dict) and options.get("observe", False) is False)
 
-  Any other `observe` value is left for the World to validate."""
-  options = message.get("pedestrians") if message.get("type") == "configure" else None
-  return isinstance(options, dict) and options.get("observe", False) is False
 def observed_configure(message: dict) -> dict:
-  """Returns `message` with pedestrian ground truth enabled when it would otherwise be hidden."""
-  if not hides_pedestrians(message):
+  """Enables ground truth for recording and leaves invalid options for the World to reject."""
+  hidden = _hidden_observations(message)
+  if not hidden:
     return message
-  return {**message, "pedestrians": {**message["pedestrians"], "observe": True}}
+  return {**message, **{name: {**message[name], "observe": True} for name in hidden}}
 def frame_from_reply(reply: dict, include_scans: bool = False) -> dict:
   """Converts a decoded reset or step reply into a recorded frame without request fields."""
   robots = {}
@@ -37,6 +38,8 @@ def frame_from_reply(reply: dict, include_scans: bool = False) -> dict:
   frame = {"step": reply["step"], "time": reply["time"], "robots": robots}
   if "pedestrians" in reply:
     frame["pedestrians"] = reply["pedestrians"]
+  if "obstacles" in reply:
+    frame["obstacles"] = reply["obstacles"]
   frame["doors"] = reply.get("doors", {})
   frame["events"] = reply["events"]
   return frame
@@ -71,7 +74,7 @@ class _Indexer:
         "detail": {"label": mark["label"], "data": mark.get("data", {})}})
   def result(self, frames_bytes: int) -> dict:
     events = sorted(self.events, key=lambda event: (event["step"], event["time"]))
-    return {"format_version": FORMAT_VERSION, "config": self.header["config"], "seed": self.header["seed"],
+    return {"format_version": self.header["format_version"], "config": self.header["config"], "seed": self.header["seed"],
       "steps": self.last["step"], "duration_s": self.last["time"], "robots": list(self.header["poses"]),
       "terminated": self.terminated, "pedestrians": self.pedestrians, "events": events,
       "frames_bytes": frames_bytes}
@@ -101,7 +104,7 @@ class EpisodeRecorder:
     numbers = [int(path.stem) for path in (self.directory / "episodes").glob("*.msgpack") if path.stem.isdigit()]
     self._next = max(numbers, default=0) + 1
     self._config = None
-    self._mask_pedestrians = False
+    self._masked = ()
     self._file = None
     self._path = None
     self._pending = None
@@ -121,7 +124,7 @@ class EpisodeRecorder:
       path = self.directory / "configs" / f"{self._config}.msgpack"
       if not path.exists():
         path.write_bytes(payload)
-      self._mask_pedestrians = hides_pedestrians(message)
+      self._masked = _hidden_observations(message)
     elif kind == "reset":
       self.close()
       self._start(message)
@@ -134,8 +137,8 @@ class EpisodeRecorder:
       self._add(frame)
     elif kind == "close":
       self.close()
-    if self._mask_pedestrians and "pedestrians" in reply:
-      reply = {key: value for key, value in reply.items() if key != "pedestrians"}
+    if any(name in reply for name in self._masked):
+      reply = {key: value for key, value in reply.items() if key not in self._masked}
     return reply
   def mark(self, label: str, robot: str | None = None, **data) -> None:
     """Annotates the latest frame with a user incident; `data` must be MessagePack-serialisable."""
@@ -169,6 +172,8 @@ class EpisodeRecorder:
       "config": self._config, "seed": message["seed"], "poses": copy.deepcopy(message["poses"])}
     if "doors" in message:
       header["doors"] = copy.deepcopy(message["doors"])
+    if "obstacles" in message:
+      header["obstacles"] = copy.deepcopy(message["obstacles"])
     self._doors = {}
     self._file = self._path.open("wb")
     self._file.write(protocol.encode(header))
@@ -211,7 +216,7 @@ def load_episode(path) -> Episode:
     header = next(objects, None)
     if not isinstance(header, dict) or header.get("format") != FORMAT:
       raise ValueError(f"{path} is not a {FORMAT} file")
-    if header.get("format_version") != FORMAT_VERSION:
+    if header.get("format_version") not in (1, FORMAT_VERSION):
       raise ValueError(f"{path} has unsupported format version {header.get('format_version')}")
     frames = list(objects)
   if not frames:

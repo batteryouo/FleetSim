@@ -150,8 +150,8 @@ All annotations have `id` and an explicit `kind`:
 Labels are nonempty strings. Coordinates and yaw are finite. Source `annotations`
 accept point and zone records; doors must be declared through source `doors` or
 room rows so subtraction cannot be bypassed. `spawn_regions` is a list of zone
-records, appended to compiled annotations. It defines placement areas only;
-randomized placement and distributions are not implemented.
+records, appended to compiled annotations. The World uses zone IDs for
+pedestrian spawns and per-episode obstacle placement.
 
 ## Obstacles and catalog
 
@@ -175,9 +175,13 @@ exist. Catalog YAML uses the same duplicate-key and finite-number checks.
 
 `spec/obstacles/catalog.yaml` includes estimated handrails, IV poles with low
 wheeled-base proxies, hollow work carts, a counter, an extinguisher, a wheelchair,
-and glass partitions. Every catalog part is marked estimated. Glass sets
+a hospital bed, and glass partitions. Every catalog part is marked estimated. Glass sets
 `lidar_transparent: true`; the flag is stored only and has no sensor effect.
-Movable obstacles are static snapshot geometry until placement/motion is added.
+Obstacles authored into a map compile into fixed primitives regardless of their
+catalog kind. For randomized movable obstacles, supply a catalog and zone IDs
+in the [World protocol](protocol.md#requests). The World places them at reset,
+then uses their compound geometry for collision, lidar and pedestrian routing
+for the rest of the episode.
 
 ## Validation and effective clear width
 

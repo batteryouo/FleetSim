@@ -19,6 +19,9 @@ class CadenceLidar : public godot::RefCounted {
   std::vector<godot::RID> walls_;
   godot::Ref<CadenceDoors> doors_;
   size_t first_leaf_ = 0;
+  size_t first_obstacle_ = 0;
+  godot::Array obstacle_ids_;
+  godot::Dictionary obstacle_poses_;
   std::vector<godot::Ref<godot::Shape3D>> shapes_;
   godot::Ref<godot::Shape3D> robot_shape_;
   std::vector<double> cosines_, sines_;
@@ -34,7 +37,7 @@ protected:
   static void _bind_methods();
 public:
   int configure(const godot::Dictionary &map, const godot::Dictionary &robot, const godot::Basis &frame,
-    const godot::Array &robot_ids = godot::Array());
+    const godot::Array &robot_ids = godot::Array(), const godot::Array &obstacles = godot::Array());
   godot::String error() const { return error_; }
   godot::TypedArray<godot::Dictionary> scan_batch(const godot::Dictionary &snapshot);
   void close();

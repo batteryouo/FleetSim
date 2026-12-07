@@ -1,4 +1,4 @@
-"""World protocol version 4 encoding and reply types; see docs/protocol.md."""
+"""World protocol encoding and reply types; see docs/protocol.md."""
 from dataclasses import dataclass, field
 from typing import Literal
 import math
@@ -6,7 +6,7 @@ import math
 import msgpack
 import numpy as np
 
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 DoorLayout = dict[str, Literal["open", "closed"]]
 DoorCommands = dict[str, Literal["open", "close"]]
 MAX_SEED = 2 ** 63 - 1
@@ -54,6 +54,12 @@ class DoorObservation:
   blocked: bool
 
 @dataclass(frozen=True)
+class ObstacleObservation:
+  """Obstacle type and REP-103 pose (x, y, yaw) at reset."""
+  type: str
+  pose: tuple
+
+@dataclass(frozen=True)
 class Observation:
   """World state after a reset or step; `time` is `step` control periods in seconds.
 
@@ -67,6 +73,7 @@ class Observation:
   events: list
   pedestrians: dict | None = None
   doors: dict[str, DoorObservation] = field(default_factory=dict)
+  obstacles: dict[str, ObstacleObservation] | None = None
 
 def encode(message: dict) -> bytes:
   return msgpack.packb(message, use_bin_type=True)
@@ -104,4 +111,7 @@ def observation(reply: dict) -> Observation:
     pedestrians = {key: PedestrianObservation(tuple(data["pose"]), tuple(data["velocity"]),
                     tuple(tuple(leg) for leg in data["legs"])) for key, data in reply["pedestrians"].items()}
   doors = {key: DoorObservation(**data) for key, data in reply.get("doors", {}).items()}
-  return Observation(reply["seed"], reply["step"], reply["time"], robots, reply["events"], pedestrians, doors)
+  obstacles = None
+  if "obstacles" in reply:
+    obstacles = {key: ObstacleObservation(data["type"], tuple(data["pose"])) for key, data in reply["obstacles"].items()}
+  return Observation(reply["seed"], reply["step"], reply["time"], robots, reply["events"], pedestrians, doors, obstacles)

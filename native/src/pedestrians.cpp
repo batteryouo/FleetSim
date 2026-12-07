@@ -1,4 +1,5 @@
 #include "pedestrians.hpp"
+#include "random_stream.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -34,21 +35,8 @@ double det(Point a, Point b) { return a.x * b.y - a.y * b.x; }
 double length(Point a) { return std::hypot(a.x, a.y); }
 Point unit(Point a) { const double n = length(a); return n > 0 ? a * (1 / n) : Point{1, 0}; }
 double wrap(double yaw) { return std::remainder(yaw, 2 * PI); }
-std::uint64_t mix(std::uint64_t x) {
-  x = (x ^ (x >> 30)) * UINT64_C(0xbf58476d1ce4e5b9);
-  x = (x ^ (x >> 27)) * UINT64_C(0x94d049bb133111eb);
-  return x ^ (x >> 31);
-}
 double random(Pedestrian &agent) {
-  const std::uint64_t bits = mix(agent.random_key + (++agent.random_counter) * UINT64_C(0x9e3779b97f4a7c15));
-  return static_cast<double>(bits >> 11) * (1.0 / 9007199254740992.0);
-}
-std::uint64_t id_hash(std::size_t index) {
-  std::uint64_t hash = UINT64_C(14695981039346656037);
-  for (unsigned char c : std::string("pedestrian_") + std::to_string(index)) {
-    hash = (hash ^ c) * UINT64_C(1099511628211);
-  }
-  return hash;
+  return stream_uniform(agent.random_key, agent.random_counter);
 }
 Point robot_center(const double *robots, std::size_t index, const Disc &disc) {
   const double yaw = robots[index * 3 + 2], c = std::cos(yaw), s = std::sin(yaw);
@@ -488,7 +476,7 @@ void PedestrianSimulation::set_doors(const std::vector<Box> &boxes, bool reset, 
         next->near_doors.insert(y*next->columns+x);
     }
   }
-  if (map_->base) {
+  if (map_->base && !reset) {
     std::unordered_set<int> changed_tiles;
     auto key = [](const Box &a) {
       return std::array<double,6>{a.x,a.y,a.half_x,a.half_y,a.cos_yaw,a.sin_yaw};
@@ -610,7 +598,7 @@ bool PedestrianSimulation::reset(std::uint64_t seed, const double *robots, std::
   agents.clear();
   for (std::size_t index = 0; index < map_->config.count; ++index) {
     Pedestrian agent;
-    agent.random_key = mix(seed ^ id_hash(index));
+    agent.random_key = splitmix64(seed ^ fnv1a("pedestrian_" + std::to_string(index)));
     agent.speed = 0.8 + 0.6 * random(agent);
     bool accepted = false;
     for (int attempt = 0; attempt < 4096; ++attempt) {
