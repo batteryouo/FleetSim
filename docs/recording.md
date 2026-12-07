@@ -37,18 +37,19 @@ simulation. Other `observe` values are sent unchanged for the World to
 validate. Obstacle options follow the same observe rule. If obstacles are
 configured, the recorder stores their poses on the reset frame and removes
 them from the caller's reply when observation was disabled. The stored
-configuration is the caller's original request.
+configuration contains the caller's original request plus the local noise spec
+under `noise`, with `null` when noise is disabled.
 
 ## Directory layout
 
 ```text
-<directory>/configs/<id>.msgpack        configure request as sent by the caller
+<directory>/configs/<id>.msgpack        configure request plus client noise spec
 <directory>/episodes/<NNNNNN>.msgpack   header, then one frame per reset or step
 <directory>/episodes/<NNNNNN>.json      incident index
 ```
 
-`<id>` is the first 16 hex digits of the SHA-256 of the configure request's
-MessagePack bytes; identical configurations share one file. Episode numbers
+`<id>` is the first 16 hex digits of the SHA-256 of the stored configuration's
+MessagePack bytes. Identical configurations share one file. Episode numbers
 continue after the highest existing number. All files use MessagePack (episodes
 are a stream of maps) or JSON, with REP-103 frames and SI units.
 
@@ -60,11 +61,12 @@ episode file.
 
 ## Header and frames
 
-Header: `format` (`"fleetsim-episode"`), `format_version` (2), `protocol` (5),
+Header: `format` (`"fleetsim-episode"`), `format_version` (3), `protocol` (5),
 `config`, `seed`, the reset `poses`, and any explicit reset `doors` and `obstacles`.
 
 Frame: `step`, `time`, `robots` (`pose`, `velocity`, `terminated`, plus `scan`
-when `include_scans` is true), `pedestrians` (`pose`, `velocity`, `legs`) when
+when `include_scans` is true or client noise is configured), `pedestrians`
+(`pose`, `velocity`, `legs`) when
 the World has pedestrians, `doors` (`state`, `fraction`, `blocked`) for the doors
 whose state changed since the previous frame (every door in the reset frame),
 `events` as replied, `marks`, and for step frames the request's `actions` and, when sent,
@@ -73,12 +75,15 @@ Robots appear while they are active, as in the replies. Files hold no
 wall-clock values, so a repeated run writes byte-identical episodes.
 
 `load_episode` expands `doors` so every returned frame holds all doors.
-Scans are off by default because they dominate the size and re-simulation
-reproduces them.
+Without client noise, scans are off by default because they dominate the size
+and re-simulation can reproduce them. With client noise, only ground truth is
+stored. Iterate `episode.sensed()` to recompute a map of robot IDs to sensed
+observations for each frame from the recorded scans, poses, seed and noise spec.
+Episodes without noise yield empty maps. See [Client-side sensor noise](noise.md).
 
 When configured, `obstacles` appears only on the reset frame, with IDs mapped to
-{type, pose: [x, y, yaw]}. The loader and viewer also accept version 1 episodes,
-which contain no obstacle poses.
+{type, pose: [x, y, yaw]}. The Python loader also reads versions 1 and 2.
+Version 1 has no obstacle poses. Both legacy versions omit the noise spec.
 
 ## Incident index
 
@@ -103,6 +108,9 @@ python -m tools.replay runs/eval/episodes/000001.msgpack
 python -m tools.replay runs/eval --incidents     # first episode with an incident
 ```
 
+The Godot viewer reads v1, v2 and v3 recordings directly and displays the
+recorded ground truth.
+
 `sim/viewer/replay.gd` draws map primitives as boxes, door leaves from their
 motion and recorded fractions, robots from their spec footprint, pedestrians as
 bodies with two legs, trails, and recorded scans. Poses and fractions are
@@ -126,6 +134,7 @@ Re-runs the stored configuration, seed, reset poses, door layout and explicit
 obstacle overrides, then every recorded action and door command. It compares
 robots, pedestrians, doors, obstacles and
 events exactly, prints `identical` and exits 0, or prints the first divergent
-step and field and exits 1. Scans are compared when the episode recorded them. Determinism holds only on the same build and
-machine (see `docs/protocol.md`), so keep full episodes when results must
+step and field and exits 1. The checker compares ground-truth scans when present
+and excludes client noise from the World request. Determinism holds only on
+the same build and machine (see `docs/protocol.md`), so keep full episodes when results must
 survive an upgrade.

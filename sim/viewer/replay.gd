@@ -174,7 +174,7 @@ static func read_episode(path: String) -> Dictionary:
     return {"error": "Invalid episode %s: %s" % [path, codec.error]}
   if values.size() < 2 or not values[0] is Dictionary or values[0].get("format") != "fleetsim-episode":
     return {"error": "Not a recorded episode with at least one frame: " + path}
-  if values[0].get("format_version") not in [1, 2]:
+  if values[0].get("format_version") not in [1, 2, 3]:
     return {"error": "Unsupported episode format version in " + path}
   var config_path := path.get_base_dir().path_join("../configs/%s.msgpack" % values[0]["config"]).simplify_path()
   var config = codec.decode(FileAccess.get_file_as_bytes(config_path))

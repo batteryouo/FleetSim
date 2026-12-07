@@ -142,7 +142,8 @@ The spec's `lidar.rate_hz` does not schedule scans.
   nonzero. Maps obstacle IDs in configured order to {type, pose: [x, y, yaw]}.
   The episode uses those poses for sensing and collision regardless of this flag.
 
-Poses and scans are ground truth; there is no noise.
+Poses and scans on the wire are ground truth. Python callers can enable
+[client-side sensor noise](noise.md) to obtain separate sensed observations.
 
 ## Doors and substep order
 
@@ -352,7 +353,7 @@ visual animation are outside this version. Permissions, ownership and queues
 belong to Python. Pedestrians cannot command doors.
 
 There is one client per World, and robots of one spec. There are no partial
-robot observations, map blocks, async stepping, or noise. A multi-node
+robot observations, map blocks, async stepping, or World-side sensor noise. A multi-node
 World will need several peers, per-node robot subsets, and static-map partitions.
 Those would be a new protocol version; replies already carry no wall-clock or
 process-local data.

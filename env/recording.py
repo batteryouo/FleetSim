@@ -9,9 +9,10 @@ from pathlib import Path
 import msgpack
 
 from env import protocol
+from env.noise import NoiseModel
 
 FORMAT = "fleetsim-episode"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 INCIDENT_KINDS = ("collision", "termination", "door_blocked", "mark")
 KEEP_MODES = ("all", "incidents")
 
@@ -90,8 +91,7 @@ class EpisodeRecorder:
   followed by one frame per reset or step) plus `episodes/NNNNNN.json` (its incident index), written
   when the episode ends at the next reset or configure, `World.close()`, or `close()`. With
   `keep="incidents"` an episode without collision, termination, door_blocked or mark events is
-  deleted when it ends. Pedestrian ground truth is always recorded; when the caller did not ask to
-  observe pedestrians, it is requested from the World and removed from the replies the caller sees.
+  deleted when it ends. Ground-truth scans are stored for episodes with client-side sensor noise.
   """
   def __init__(self, directory, keep: str = "all", include_scans: bool = False):
     if keep not in KEEP_MODES:
@@ -105,6 +105,7 @@ class EpisodeRecorder:
     self._next = max(numbers, default=0) + 1
     self._config = None
     self._masked = ()
+    self._record_scans = include_scans
     self._file = None
     self._path = None
     self._pending = None
@@ -114,23 +115,24 @@ class EpisodeRecorder:
   def outgoing(self, message: dict) -> dict:
     """Returns the message to send in place of `message`."""
     return observed_configure(message)
-  def incoming(self, message: dict, reply: dict) -> dict:
+  def incoming(self, message: dict, reply: dict, *, noise: dict | None = None) -> dict:
     """Records a successful reply to `message` and returns the reply the caller should see."""
     kind = reply["type"]
     if kind == "configure":
       self.close()
-      payload = protocol.encode(message)
+      payload = protocol.encode({**message, "noise": noise})
       self._config = hashlib.sha256(payload).hexdigest()[:16]
       path = self.directory / "configs" / f"{self._config}.msgpack"
       if not path.exists():
         path.write_bytes(payload)
       self._masked = _hidden_observations(message)
+      self._record_scans = self.include_scans or noise is not None
     elif kind == "reset":
       self.close()
       self._start(message)
-      self._add(frame_from_reply(reply, self.include_scans))
+      self._add(frame_from_reply(reply, self._record_scans))
     elif kind == "step" and self._file is not None:
-      frame = frame_from_reply(reply, self.include_scans)
+      frame = frame_from_reply(reply, self._record_scans)
       frame["actions"] = message["actions"]
       if "doors" in message:
         frame["door_commands"] = message["doors"]
@@ -202,9 +204,23 @@ class Episode:
   index: dict
   @cached_property
   def config(self) -> dict:
-    """The configure request exactly as the caller sent it."""
+    """The recorded configure request and any client-side noise settings."""
     path = self.path.parent.parent / "configs" / f"{self.header['config']}.msgpack"
     return msgpack.unpackb(path.read_bytes(), raw=False)
+  def sensed(self):
+    """Yields {robot ID: SensedObservation} per frame, or empty maps when noise is off."""
+    config = self.config
+    noise = config.get("noise")
+    if noise is None:
+      for _ in self.frames:
+        yield {}
+      return
+    model = NoiseModel(noise, config["physics_dt"] * config["physics_steps_per_control"])
+    for frame in self.frames:
+      if any("scan" not in robot for robot in frame["robots"].values()):
+        raise ValueError("Recomputing sensed observations requires recorded ground-truth scans")
+      observation = protocol.observation({**frame, "seed": self.header["seed"]})
+      yield model.reset(observation) if observation.step == 0 else model.step(observation)
 
 def load_episode(path) -> Episode:
   """Reads an episode, ignoring a truncated final frame and rebuilding a missing or stale index.
@@ -216,7 +232,7 @@ def load_episode(path) -> Episode:
     header = next(objects, None)
     if not isinstance(header, dict) or header.get("format") != FORMAT:
       raise ValueError(f"{path} is not a {FORMAT} file")
-    if header.get("format_version") not in (1, FORMAT_VERSION):
+    if header.get("format_version") not in (1, 2, FORMAT_VERSION):
       raise ValueError(f"{path} has unsupported format version {header.get('format_version')}")
     frames = list(objects)
   if not frames:

@@ -30,7 +30,7 @@ def first_difference(recorded, replayed, path=""):
 def resimulate(path, godot: str | None = None) -> dict | None:
   """Returns None when every frame matches, otherwise {step, field, recorded, replayed}."""
   episode = load_episode(path)
-  configure = observed_configure(episode.config)
+  configure = observed_configure({key: value for key, value in episode.config.items() if key != "noise"})
   if episode.header["format_version"] == 1 and configure.get("protocol") == 4:
     configure = {**configure, "protocol": protocol.PROTOCOL_VERSION}
   header = episode.header

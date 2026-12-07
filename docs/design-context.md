@@ -31,7 +31,7 @@ Games need authoritative servers, prediction, and rollback because players inter
 
 - Sensing (for example, a lidar scan) reads state and advances none. Any node holding a copy of the static map and a synchronized snapshot of dynamic state (poses, pedestrians, door states) can compute it, similar to game clients that replicate the world.
 - Authority does not move: the World still owns state, collision detection, and shared resources. Only the computation of a read-only query is relocated.
-- Two interface rules keep this option open at low cost: the lidar takes a state snapshot and a robot pose instead of reaching into World internals, and per-robot noise is derived from `(seed, robot_id, step)` so the result is identical wherever and in whatever order it is computed.
+- The lidar takes a state snapshot and a robot pose. Client-side random draws are keyed by episode seed, robot ID, channel, step and draw index. This keeps noise independent of robot evaluation order. Odometry drift also requires the robot's preceding poses.
 
 ### Why collision is terminal and rollback is truncation
 
@@ -114,7 +114,7 @@ Games need authoritative servers, prediction, and rollback because players inter
 - Windows x86_64 passed all 89 tests through map v1 and layered plan extraction. Arch Linux x86_64 passed the 37-test M1/M2 suite at commit `6ca0d76`, including native `.so` loading and dynamic dependency checks; subsequent native lidar, map, and extraction changes are not yet validated on Linux. Environment versions and commands are recorded in `docs/native-build.md`. macOS remains unvalidated.
 - Commits are local and not pushed.
 - References are under `tmp/` (robot files under `tmp/references/A100/`); `docs/` and `.gitignore` are tracked; `tmp/` stays ignored.
-- Milestone 3 stage 1 provides the confirmed Jolt 3D snapshot-driven lidar kernel through C++ GDExtension, headless geometry/lifecycle/repeatability tests, and an exported-release benchmark. The 2D runtime is removed; `docs/benchmark-m3.md` preserves the historical comparison and decision rule. `docs/benchmark-native-lidar.md` records the GDScript/C++ comparison. No stage 2, noise, or collision response is implemented.
+- Milestone 3 stage 1 provides the confirmed Jolt 3D snapshot-driven lidar kernel through C++ GDExtension, headless geometry/lifecycle/repeatability tests, and an exported-release benchmark. The 2D runtime is removed; `docs/benchmark-m3.md` preserves the historical comparison and decision rule. `docs/benchmark-native-lidar.md` records the GDScript/C++ comparison. The query kernel returns ground truth. Optional [client-side sensor noise](noise.md) gives policies a noisy observation while rewards and evaluation retain ground truth.
 - Milestone 4 provides the versioned World protocol (`docs/protocol.md`): ZeroMQ and MessagePack, a transport-independent lockstep World runtime with configure/reset/step, separate physics step and control period (10 Hz default, one scan per control step), and same-seed bit-identical replies across processes. The ZMTP peer and MessagePack codec are GDScript, so the World needs no native messaging library. Version 1 serves one client and one robot spec; multi-node operation needs a new protocol version.
 - Milestone 5 provides World-side swept collision checks (C++ conservative advancement along each robot's arc, with a grid broadphase) and protocol version 2. Collisions terminate only the robots involved; terminated robots stay as obstacles.
 - Milestone 6 adds protocol version 3 and a portable C++17 pedestrian core with per-ID SplitMix64 streams, deterministic grid routes, fixed-order ORCA-style avoidance, and swept body-separation guards. Moving leg discs are swept against robots and included in lidar snapshots. Headless tests cover cross-process byte-identical trajectories, goals/pauses, body separation, sensor ranges, high-speed contact, avoidance settings, and request atomicity. Godot navigation/RVO is excluded because its update schedule is outside World lockstep. See `docs/protocol.md` for shape, gait, and avoidance limits.
@@ -133,5 +133,5 @@ leaves against walls; occasional clipping is accepted.
 - Lidar model, needed for scan parameters (beam count, angle range, range limits).
 - Whether cameras will be used.
 - Policy network design (does not block the environment).
-- A lidar rate below the control rate, and noise models.
+- A lidar rate below the control rate.
 - A physical measurement to upgrade the locally recorded scale status; a derived working scale allows source-plan work to proceed.

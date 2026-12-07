@@ -90,7 +90,8 @@ step and control period and scans once per control period (`docs/protocol.md`).
 
 `lidar.mount` requires four finite numeric fields. `beam_count` is an integer at
 least 2; `angle_max > angle_min`; `0 <= range_min < range_max`; `rate_hz > 0`.
-Unknown nested fields, including a noise field, are rejected.
+Unknown nested fields, including a noise field, are rejected. Configure
+[client-side sensor noise](noise.md) separately from the robot spec.
 
 ## Compiled contract
 
@@ -209,7 +210,8 @@ when the native library is missing.
 
 The test harness exchanges complete test fixtures with a headless process; it is
 not a runtime Python bridge. Collision checks run in the World; see
-`docs/protocol.md`. Noise and dispatch remain outside the implementation.
+`docs/protocol.md`. Sensor noise is applied by the Python client after the World
+reply. Dispatch remains outside the implementation.
 
 ## Batched lidar queries (Milestone 3 stage 1)
 

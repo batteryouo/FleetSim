@@ -1,4 +1,5 @@
 """Lockstep World client and a launcher for a local headless World process."""
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import tempfile
 import time
 
 from env import protocol
+from env.noise import NoiseModel
 from env.transport import ZmqTransport
 
 SIM_DIR = Path(__file__).resolve().parent.parent / "sim"
@@ -85,6 +87,7 @@ class World:
     self._robots = []
     self._active = []
     self._step = None
+    self._noise = None
   @classmethod
   def launch(cls, godot: str | None = None, timeout: float = 60.0, recorder=None) -> "World":
     """Starts a local World process and connects to it."""
@@ -103,27 +106,42 @@ class World:
     Successful configure, reset, and step replies update the client's robot ids, active robots,
     and step index, so raw requests and the typed methods can be mixed.
     """
+    return self._request(message)
+  def _request(self, message: dict, *, typed=False, noise=None):
+    model = None
+    if noise is not None:
+      model = NoiseModel(noise, message["physics_dt"] * message["physics_steps_per_control"])
     sent = message if self._recorder is None else self._recorder.outgoing(message)
     reply = protocol.decode(self._transport.request(protocol.encode(sent)))
     if reply["type"] == "configure":
       self._robots = list(reply["robots"])
       self._active = []
       self._step = None
+      self._noise = model
     elif reply["type"] in ("reset", "step"):
       robots = reply["robots"]
       self._active = [robot for robot in self._robots if robot in robots and not robots[robot]["terminated"]]
       self._step = reply["step"]
     if self._recorder is not None:
-      reply = self._recorder.incoming(message, reply)
-    return reply
+      reply = self._recorder.incoming(message, reply, noise=noise)
+    if not typed and (self._noise is None or reply["type"] not in ("reset", "step")):
+      return reply
+    observation = protocol.observation(reply)
+    if self._noise is not None:
+      update = self._noise.reset if reply["type"] == "reset" else self._noise.step
+      sensed = update(observation)
+      if typed:
+        observation = replace(observation, robots={key: replace(robot, sensed=sensed[key])
+          for key, robot in observation.robots.items()})
+    return observation if typed else reply
   @property
   def active_robots(self) -> list:
     """Robots that have not terminated in the current episode, in configured order."""
     return list(self._active)
   def configure(self, map_data: dict, robot_spec: dict, robot_ids, physics_dt: float = 0.01,
                 physics_steps_per_control: int = 10, pedestrians: dict | None = None,
-                obstacles: dict | None = None) -> dict:
-    """Configures the World, optionally enabling pedestrians and movable obstacles.
+                obstacles: dict | None = None, *, noise: dict | None = None) -> dict:
+    """Configures the World and optional client-side sensor noise.
 
     The defaults give a 10 Hz control period of ten 0.01 s physics steps.
     """
@@ -134,10 +152,9 @@ class World:
     options = {} if pedestrians is None else {"pedestrians": pedestrians}
     if obstacles is not None:
       options["obstacles"] = obstacles
-    reply = self.request(protocol.request(
+    return self._request(protocol.request(
       "configure", map=map_data, robot_specs={robot_spec["id"]: robot_spec}, robots=robots,
-      physics_dt=float(physics_dt), physics_steps_per_control=steps, **options))
-    return reply
+      physics_dt=float(physics_dt), physics_steps_per_control=steps, **options), noise=noise)
   def reset(self, seed: int, poses: dict, doors: protocol.DoorLayout | None = None,
             obstacles: dict | None = None) -> protocol.Observation:
     """Starts an episode with robot poses and optional explicit obstacle poses."""
@@ -148,7 +165,7 @@ class World:
       message["doors"] = doors
     if obstacles is not None:
       message["obstacles"] = obstacles
-    return protocol.observation(self.request(message))
+    return self._request(message, typed=True)
   def step(self, actions: dict, doors: protocol.DoorCommands | None = None) -> protocol.Observation:
     """Advances one control period; `actions` maps every active robot id to (v, w)."""
     if self._step is None:
@@ -158,7 +175,7 @@ class World:
     message = protocol.request("step", step=self._step, actions=self._per_robot(actions, 2, "action", self._active))
     if doors is not None:
       message["doors"] = doors
-    return protocol.observation(self.request(message))
+    return self._request(message, typed=True)
   def close(self) -> None:
     """Asks the World to exit, closes the transport, and stops a launched process."""
     try:

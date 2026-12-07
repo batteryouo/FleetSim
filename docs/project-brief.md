@@ -248,7 +248,11 @@ Python chooses initial layouts, commands and access policy.
 Doors are plausible, not exact. Swing doors open 90 degrees in the given
 direction; sliding doors move by `slide_offset`. The compiler does not check
 leaves against walls; occasional clipping is accepted.
-Stage 2, noise, and multi-node operation remain outside this implementation.
+The Python client can add seeded lidar range noise, quantization, dropout and
+odometry drift beside the protocol's ground truth. Recordings retain the
+configuration and true scans needed to reconstruct those observations.
+See [Client-side sensor noise](noise.md).
+Stage 2 and multi-node operation remain outside this implementation.
 
 ## Decisions
 
@@ -271,4 +275,4 @@ These are undecided. Do not assume an answer; ask, or implement in a way that ke
 - Robot platform: A100. Its URDF and Gazebo xacro files are local references under `tmp/`, not tracked. The lidar model is needed to confirm scan parameters (beam count, angle range, range limits). Controller configuration is needed to confirm the provisional acceleration limits.
 - Map source: hand-written specs, an existing occupancy grid, or a floor plan?
 - Blender version to pin; broader Python and Godot version compatibility to validate.
-- Lidar rate below the control rate, and noise models; Milestone 4 scans once per control period without noise.
+- Lidar rate below the control rate. The World scans once per control period.

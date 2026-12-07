@@ -29,6 +29,17 @@ class Scan:
   ranges: np.ndarray
 
 @dataclass(frozen=True)
+class Odometry:
+  """Sensed REP-103 pose and mean (v, w) over the control period."""
+  pose: tuple
+  velocity: tuple
+
+@dataclass(frozen=True)
+class SensedObservation:
+  scan: Scan
+  odometry: Odometry
+
+@dataclass(frozen=True)
 class RobotObservation:
   """Ground-truth REP-103 pose (x, y, yaw), applied velocity (v, w), and lidar scan.
 
@@ -39,6 +50,7 @@ class RobotObservation:
   velocity: tuple
   terminated: bool
   scan: Scan
+  sensed: SensedObservation | None = None
 
 @dataclass(frozen=True)
 class PedestrianObservation:
@@ -95,17 +107,15 @@ def vector(values, width: int, label: str) -> list:
   if len(values) != width or not all(math.isfinite(value) for value in values):
     raise ValueError(f"{label} must contain {width} finite numbers")
   return values
+def _robot_observation(data: dict) -> RobotObservation:
+  scan = data["scan"]
+  if len(scan["ranges"]) % 8:
+    raise ProtocolError("malformed", "ranges must be little-endian float64 values")
+  ranges = np.frombuffer(scan["ranges"], dtype="<f8")
+  return RobotObservation(tuple(data["pose"]), tuple(data["velocity"]), data["terminated"],
+    Scan(scan["angle_min"], scan["angle_max"], scan["angle_increment"], scan["range_min"], scan["range_max"], ranges))
 def observation(reply: dict) -> Observation:
-  robots = {}
-  for robot_id, data in reply["robots"].items():
-    scan = data["scan"]
-    if len(scan["ranges"]) % 8:
-      raise ProtocolError("malformed", "ranges must be little-endian float64 values")
-    ranges = np.frombuffer(scan["ranges"], dtype="<f8")
-    robots[robot_id] = RobotObservation(
-      tuple(data["pose"]), tuple(data["velocity"]), data["terminated"],
-      Scan(scan["angle_min"], scan["angle_max"], scan["angle_increment"],
-           scan["range_min"], scan["range_max"], ranges))
+  robots = {robot_id: _robot_observation(data) for robot_id, data in reply["robots"].items()}
   pedestrians = None
   if "pedestrians" in reply:
     pedestrians = {key: PedestrianObservation(tuple(data["pose"]), tuple(data["velocity"]),

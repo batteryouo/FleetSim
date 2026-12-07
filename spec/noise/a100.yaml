@@ -1,0 +1,21 @@
+version: 1
+lidar:
+  range_stddev: 0.01
+  range_stddev_per_meter: 0.0
+  resolution: 0.01
+  dropout_probability: 0.0
+odometry:
+  linear_scale_stddev: 0.01
+  angular_scale_stddev: 0.02
+  translation_stddev_per_meter: 0.02
+  translation_stddev_per_radian: 0.0
+  rotation_stddev_per_meter: 0.0
+  rotation_stddev_per_radian: 0.02
+provisional:
+  - lidar.dropout_probability
+  - odometry.linear_scale_stddev
+  - odometry.angular_scale_stddev
+  - odometry.translation_stddev_per_meter
+  - odometry.translation_stddev_per_radian
+  - odometry.rotation_stddev_per_meter
+  - odometry.rotation_stddev_per_radian

@@ -146,7 +146,8 @@ class RecordingTests(unittest.TestCase):
     world.close()
     path = self.folder / "obstacles" / "episodes" / "000001.msgpack"
     episode = load_episode(path)
-    self.assertEqual(episode.header["format_version"], 2)
+    self.assertEqual(episode.header["format_version"], 3)
+    self.assertIsNone(episode.config["noise"])
     self.assertEqual(episode.header["obstacles"], explicit)
     self.assertEqual(episode.frames[0]["obstacles"]["work_cart_1"]["pose"], explicit["work_cart_1"])
     self.assertIn("work_cart_0", episode.frames[0]["obstacles"])
@@ -155,19 +156,23 @@ class RecordingTests(unittest.TestCase):
     episode.frames[0]["obstacles"]["work_cart_0"]["pose"][2] += .1
     path.write_bytes(b"".join(protocol.encode(item) for item in [episode.header, *episode.frames]))
     self.assertTrue(resimulate(path)["field"].startswith("obstacles.work_cart_0.pose"))
-  def test_version_one_episode_still_loads_and_resimulates(self):
+  def test_legacy_episodes_still_load_and_resimulate(self):
     world = self.world(self.recorder("legacy"))
     self.crowd_episode(world, 3)
     world.close()
     path = self.folder / "legacy" / "episodes" / "000001.msgpack"
     episode = load_episode(path)
     config = path.parent.parent / "configs" / f"{episode.header['config']}.msgpack"
-    config.write_bytes(protocol.encode(dict(episode.config, protocol=4)))
-    header = dict(episode.header, format_version=1, protocol=4)
-    path.write_bytes(b"".join(protocol.encode(item) for item in [header, *episode.frames]))
     path.with_suffix(".json").unlink()
-    self.assertEqual(load_episode(path).index["format_version"], 1)
-    self.assertIsNone(resimulate(path))
+    original = {key: value for key, value in episode.config.items() if key != "noise"}
+    for version, wire in ((1, 4), (2, 5)):
+      with self.subTest(version=version):
+        config.write_bytes(protocol.encode(dict(original, protocol=wire)))
+        header = dict(episode.header, format_version=version, protocol=wire)
+        path.write_bytes(b"".join(protocol.encode(item) for item in [header, *episode.frames]))
+        self.assertEqual(load_episode(path).index["format_version"], version)
+        self.assertEqual(list(load_episode(path).sensed()), [{}] * len(episode.frames))
+        self.assertIsNone(resimulate(path))
   def test_mark_and_keep_validation(self):
     with self.assertRaises(ValueError):
       self.recorder("bad", keep="some")
