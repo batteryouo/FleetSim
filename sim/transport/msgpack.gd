@@ -7,6 +7,7 @@ extends RefCounted
 ## After a failed call, `error` describes the problem.
 
 const MAX_DEPTH := 32
+const TRUNCATED := "Truncated message"
 var error := ""
 var _buffer: StreamPeerBuffer
 
@@ -26,6 +27,24 @@ func decode(bytes: PackedByteArray) -> Variant:
   if error.is_empty() and _buffer.get_available_bytes() != 0:
     error = "Trailing bytes after the message"
   return null if not error.is_empty() else value
+
+## Decodes consecutive values, dropping a truncated final value. Any other failure sets `error`
+## and returns the values decoded before it.
+func decode_stream(bytes: PackedByteArray) -> Array:
+  error = ""
+  _buffer = StreamPeerBuffer.new()
+  _buffer.big_endian = true
+  _buffer.data_array = bytes
+  var values := []
+  while _buffer.get_available_bytes() > 0:
+    var value = _read_value(0)
+    if error == TRUNCATED:
+      error = ""
+      break
+    if not error.is_empty():
+      break
+    values.append(value)
+  return values
 
 func _write_value(value: Variant, depth: int) -> void:
   if depth > MAX_DEPTH:
@@ -109,7 +128,7 @@ func _header(size: int, fixed: int, fixed_max: int, tag8: int, tag16: int, tag32
 
 func _need(count: int) -> bool:
   if _buffer.get_available_bytes() < count:
-    error = "Truncated message"
+    error = TRUNCATED
     return false
   return true
 

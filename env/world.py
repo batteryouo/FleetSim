@@ -75,20 +75,22 @@ class World:
   `configure` loads a compiled map and one shared robot spec for named robots; `reset` starts an
   episode from explicit poses; `step` applies one (v, w) action per active robot for one control
   period. A robot that collides is terminated for the rest of the episode. Error replies raise
-  ProtocolError and leave the World unchanged. Not thread-safe.
+  ProtocolError and leave the World unchanged. An optional `env.recording.EpisodeRecorder` records
+  every episode without changing what the caller sees. Not thread-safe.
   """
-  def __init__(self, transport, process: WorldProcess | None = None):
+  def __init__(self, transport, process: WorldProcess | None = None, recorder=None):
     self._transport = transport
     self._process = process
+    self._recorder = recorder
     self._robots = []
     self._active = []
     self._step = None
   @classmethod
-  def launch(cls, godot: str | None = None, timeout: float = 60.0) -> "World":
+  def launch(cls, godot: str | None = None, timeout: float = 60.0, recorder=None) -> "World":
     """Starts a local World process and connects to it."""
     process = WorldProcess(godot, timeout)
     try:
-      return cls(ZmqTransport(process.endpoint, timeout), process)
+      return cls(ZmqTransport(process.endpoint, timeout), process, recorder)
     except Exception:
       process.stop(0)
       raise
@@ -101,7 +103,8 @@ class World:
     Successful configure, reset, and step replies update the client's robot ids, active robots,
     and step index, so raw requests and the typed methods can be mixed.
     """
-    reply = protocol.decode(self._transport.request(protocol.encode(message)))
+    sent = message if self._recorder is None else self._recorder.outgoing(message)
+    reply = protocol.decode(self._transport.request(protocol.encode(sent)))
     if reply["type"] == "configure":
       self._robots = list(reply["robots"])
       self._active = []
@@ -110,6 +113,8 @@ class World:
       robots = reply["robots"]
       self._active = [robot for robot in self._robots if robot in robots and not robots[robot]["terminated"]]
       self._step = reply["step"]
+    if self._recorder is not None:
+      reply = self._recorder.incoming(message, reply)
     return reply
   @property
   def active_robots(self) -> list:
@@ -156,6 +161,8 @@ class World:
     except (ConnectionError, TimeoutError, protocol.ProtocolError):
       pass
     finally:
+      if self._recorder is not None:
+        self._recorder.close()
       self._transport.close()
       if self._process is not None:
         self._process.stop()

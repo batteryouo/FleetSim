@@ -287,6 +287,10 @@ The typed reply exposes `observation.pedestrians` as a dictionary of
 `PedestrianObservation`, or `None` when ground truth is disabled. Reset and
 step never accept pedestrian controls.
 
+`World.launch(recorder=EpisodeRecorder(directory))` records every episode with
+an incident index without changing the replies the caller sees; see
+`docs/recording.md`.
+
 `World(transport)` accepts any object with `request(bytes) -> bytes` and
 `close()`, for example `env.transport.ZmqTransport(endpoint)` connected to a
 World started elsewhere. Error replies raise `env.ProtocolError` with the code.
