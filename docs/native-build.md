@@ -211,3 +211,50 @@ The lidar tests verify native registration, loading without caches, rejection of
 a missing library, geometry, snapshot updates, and resource lifecycle. The Windows
 build passes all 55 tests. See `docs/benchmark-native-lidar.md` for a focused release
 comparison; the historical 2D/Jolt selection remains in `docs/benchmark-m3.md`.
+
+## Client core
+
+`client/` builds the internal C++17 `fleetsim_core` static library separately
+from the Godot extension. Its first configure fetches SHA-256-pinned
+libzmq 4.3.5, msgpack-cxx 7.0.0 and the nlohmann/json 3.11.3 single header.
+libzmq is static, with CURVE, drafts, tests and tools disabled. MinGW also
+disables libzmq's Unix-domain IPC detection. The World endpoint uses TCP.
+msgpack-cxx is header-only without Boost. JSON objects retain their input key order.
+
+Run the Windows build and unit tests from the checkout root. Put MinGW and
+CMake on `PATH` first.
+
+```powershell
+cmake -S client -B build/client -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/client --parallel 4
+ctest --test-dir build/client --output-on-failure
+```
+
+The Linux build uses GCC, CMake and Ninja.
+
+```bash
+cmake -S client -B build/client -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/client --parallel 4
+ctest --test-dir build/client --output-on-failure
+```
+
+For parity tests, build the native Godot extension for the current platform
+and set `GODOT_BIN` to the Godot console executable when it is outside `PATH`.
+Install the Python dependencies from `requirements.txt` before running parity.
+
+```text
+python -m unittest tests.test_client_core -v
+```
+
+The tests find `fleetsim_core_run` under `build/client`. Set
+`FLEETSIM_CORE_RUN` to the executable path for a different build directory.
+Use separate build directories when generators share a checkout.
+The driver accepts a scenario JSON and an output MessagePack path. The
+optional `--requests` flag includes the encoded requests alongside results.
+
+The launcher resolves Godot using the explicit option, `GODOT_BIN`, then
+`PATH`. It resolves the Godot project using the explicit option,
+`FLEETSIM_SIM_DIR`, then `sim/` in the source checkout used for the build.
+`fleetsim::core::World::connect` attaches to an endpoint without starting a
+process. A request timeout closes that connection. Reuse the same
+`Observation` to retain its vector capacity across successful steps.

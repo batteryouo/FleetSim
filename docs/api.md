@@ -188,8 +188,9 @@ fsim_status fsim_world_step(fsim_world* world,
 - `actions` always covers every configured robot. Entries of terminated robots
   are ignored, so fixed-size policy outputs need no reshaping.
 - `commands` apply at the start of the step, in array order. An unknown target
-  kind, target ID or command rejects the whole call. The only target kind in
-  0.1 is doors, matching the protocol's `doors` step field.
+  kind, target ID or command rejects the whole call, and so does more than one
+  command for the same target. The only target kind in 0.1 is doors, matching
+  the protocol's `doors` step field.
 - The client core supplies the step index, so `FSIM_STEP_MISMATCH` only occurs
   with a raw request.
 - `fsim_reset_options` holds initial door states and explicit obstacle poses.
@@ -368,10 +369,12 @@ model; none is part of 0.1.
 
 ## Implementation phases
 
-| Phase | Content | Acceptance |
-|---|---|---|
-| 1 | C++ client core: codec, transport, launcher, configure/reset/step/close | Same ground truth as `env.World` for the same inputs |
-| 2 | Noise and recording in the client core | Bit-identical sensed values and recording files; the replay viewer loads them |
-| 3 | C ABI and C++ header | A C program runs an episode |
-| 4 | Python binding | Parity tests against `env.World` pass |
-| 5 | Map queries | Points, doors and zones of the synthetic map are listed |
+| Phase | Content | Acceptance | Status |
+|---|---|---|---|
+| 1 | C++ client core in `client/`: codec, transport, launcher, configure/reset/step/close | Same ground truth as `env.World` for the same inputs | Done |
+| 2 | Noise and recording in the client core | Bit-identical sensed values and recording files; the replay viewer loads them | |
+| 3 | C ABI and C++ header | A C program runs an episode | |
+| 4 | Python binding | Parity tests against `env.World` pass | |
+| 5 | Map queries | Points, doors and zones of the synthetic map are listed | |
+
+The client core build and parity tests are described in `docs/native-build.md`.

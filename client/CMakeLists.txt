@@ -1,0 +1,88 @@
+cmake_minimum_required(VERSION 3.25)
+project(FleetSimClient LANGUAGES C CXX)
+include(FetchContent)
+
+# libzmq's project still declares a pre-3.5 policy version.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 4 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
+  set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+endif()
+set(BUILD_SHARED OFF CACHE INTERNAL "")
+set(BUILD_STATIC ON CACHE INTERNAL "")
+set(ENABLE_CURVE OFF CACHE INTERNAL "")
+set(WITH_LIBSODIUM OFF CACHE INTERNAL "")
+set(ENABLE_DRAFTS OFF CACHE INTERNAL "")
+set(ENABLE_WS OFF CACHE INTERNAL "")
+set(WITH_LIBBSD OFF CACHE INTERNAL "")
+set(WITH_DOCS OFF CACHE INTERNAL "")
+set(WITH_DOC OFF CACHE INTERNAL "")
+set(WITH_PERF_TOOL OFF CACHE INTERNAL "")
+set(BUILD_TESTS OFF CACHE INTERNAL "")
+set(ZMQ_BUILD_TESTS OFF CACHE INTERNAL "")
+set(ENABLE_CPACK OFF CACHE INTERNAL "")
+if(MINGW)
+  # libzmq 4.3.5 assumes POSIX headers for IPC on non-MSVC builds.
+  set(ZMQ_HAVE_IPC OFF CACHE INTERNAL "")
+endif()
+FetchContent_Declare(libzmq
+  URL https://github.com/zeromq/libzmq/releases/download/v4.3.5/zeromq-4.3.5.tar.gz
+  URL_HASH SHA256=6653ef5910f17954861fe72332e68b03ca6e4d9c7160eb3a8de5a5a913bfab43
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+)
+FetchContent_Declare(msgpack_cxx
+  URL https://codeload.github.com/msgpack/msgpack-c/tar.gz/919908742b4fdbc575e77fe1a8657e70c9573c44
+  URL_HASH SHA256=d05fb365d0546323af9748f1f85ab7ff9ef80c103bc052594401ece410018589
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+  SOURCE_SUBDIR include
+)
+FetchContent_Declare(nlohmann_json
+  URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.hpp
+  URL_HASH SHA256=9bea4c8066ef4a1c206b2be5a36302f8926f7fdc6087af5d20b417d0cf103ea6
+  DOWNLOAD_NO_EXTRACT TRUE
+  DOWNLOAD_NAME json.hpp
+  SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/nlohmann-include/nlohmann"
+)
+FetchContent_MakeAvailable(libzmq msgpack_cxx nlohmann_json)
+
+add_library(fleetsim_core STATIC
+  src/codec.cpp
+  src/process.cpp
+  src/transport.cpp
+  src/world.cpp
+)
+target_include_directories(fleetsim_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(fleetsim_core SYSTEM PUBLIC "${nlohmann_json_SOURCE_DIR}/..")
+target_include_directories(fleetsim_core SYSTEM PRIVATE "${libzmq_SOURCE_DIR}/include")
+target_include_directories(fleetsim_core SYSTEM PRIVATE "${msgpack_cxx_SOURCE_DIR}/include")
+target_compile_definitions(fleetsim_core PRIVATE
+  MSGPACK_NO_BOOST
+  FLEETSIM_SOURCE_SIM="${CMAKE_CURRENT_SOURCE_DIR}/../sim"
+)
+find_package(Threads REQUIRED)
+target_link_libraries(fleetsim_core PRIVATE libzmq-static Threads::Threads)
+if(MINGW)
+  target_compile_definitions(fleetsim_core PRIVATE ZMQ_STATIC)
+endif()
+
+add_executable(fleetsim_core_run tests/run.cpp)
+add_executable(fleetsim_core_test tests/core_test.cpp)
+foreach(target IN ITEMS fleetsim_core_run fleetsim_core_test)
+  target_link_libraries(${target} PRIVATE fleetsim_core Threads::Threads)
+  target_include_directories(${target} PRIVATE src)
+  target_include_directories(${target} SYSTEM PRIVATE "${msgpack_cxx_SOURCE_DIR}/include")
+  target_compile_definitions(${target} PRIVATE MSGPACK_NO_BOOST)
+endforeach()
+
+foreach(target IN ITEMS fleetsim_core fleetsim_core_run fleetsim_core_test)
+  target_compile_features(${target} PUBLIC cxx_std_17)
+  set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /fp:strict)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
+  endif()
+endforeach()
+
+enable_testing()
+add_test(NAME core_codec COMMAND fleetsim_core_test codec)
+add_test(NAME core_startup COMMAND fleetsim_core_test startup)
+add_test(NAME core_close COMMAND fleetsim_core_test close)
