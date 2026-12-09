@@ -306,3 +306,35 @@ also runs the C++ API example, two independent Worlds on separate threads,
 ABI boundary tests and a separate installed consumer in both languages.
 The World integration tests skip when `GODOT_BIN` is missing. Set
 `FLEETSIM_SIM_DIR` when using a Godot project built outside the source checkout.
+
+## Python package
+
+The `fleetsim` package in `python/` is pure Python over the shared library
+through `ctypes`; numpy is its only dependency. For development, put `python/`
+on `sys.path` and point `FLEETSIM_LIBRARY` at the built library.
+
+```sh
+export FLEETSIM_LIBRARY=build/client/fleetsim.dll   # libfleetsim.so.0.1 on Linux
+PYTHONPATH=python python -c "import fleetsim"
+```
+
+Build a wheel with the pinned scikit-build-core. On Windows the build uses
+MinGW Makefiles, so put MinGW first on `PATH` and call the host Python by its
+full path. The wheel build sets `FLEETSIM_BUILD_TESTS=OFF` and builds only
+the library. The wheel is tagged `py3-none-<platform>` and holds the package and
+the library only; Godot and `sim/` are found at run time as in Packaging of
+`docs/api.md`.
+
+```sh
+python -m pip wheel ./python --no-deps -w build/wheels
+python -m pip install build/wheels/fleetsim-0.1.0-py3-none-<platform>.whl
+```
+
+`tests/check_wheel.py WHEEL` installs a wheel into a fresh virtual environment
+under `build/wheel-check`, then runs one episode from outside the checkout with
+`PYTHONPATH` and `FLEETSIM_LIBRARY` removed. It needs `GODOT_BIN`.
+
+`python -m unittest tests.test_python_binding -v` tests the binding against the
+library in `build/client`, or `FLEETSIM_LIBRARY`. The client-core parity tests
+run every scenario through `tests/binding_run.py` as well as the core and ABI
+drivers. Both need `GODOT_BIN` for World tests.

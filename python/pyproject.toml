@@ -1,0 +1,26 @@
+[build-system]
+requires = ["scikit-build-core==1.1.2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fleetsim"
+version = "0.1.0"
+description = "Python binding for the FleetSim environment API"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.source-dir = "../client"
+cmake.build-type = "Release"
+cmake.define.FLEETSIM_BUILD_TESTS = "OFF"
+build-dir = "../build/python-wheel/{wheel_tag}"
+install.components = ["python"]
+wheel.packages = ["fleetsim"]
+wheel.py-api = "py3"
+wheel.exclude = ["**/__pycache__/**"]
+
+# The library is built with MinGW on Windows, as in docs/native-build.md.
+[[tool.scikit-build.overrides]]
+if.platform-system = "win32"
+cmake.args = ["-G", "MinGW Makefiles"]

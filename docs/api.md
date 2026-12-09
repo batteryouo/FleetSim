@@ -570,7 +570,7 @@ model; none is part of 0.1.
 | 1 | C++ client core in `client/`: codec, transport, launcher, configure/reset/step/close | Same ground truth as `env.World` for the same inputs | Done |
 | 2 | Noise and recording in the client core | Recording files identical to `env/`; sensed values as in Determinism; the replay viewer loads them | Done |
 | 3 | C ABI and C++ header | A C program runs an episode | Done |
-| 4 | Python binding | Parity tests against `env.World` pass | |
+| 4 | Python binding | Parity tests against `env.World` pass | Done |
 | 5 | Map queries | Points, doors and zones of the synthetic map are listed | |
 
 The client core build and parity tests are described in `docs/native-build.md`.
