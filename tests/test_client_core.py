@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "sim" / "generated"
 A100_NOISE = ROOT / "spec" / "noise" / "a100.yaml"
 DRIVER = "fleetsim_core_run.exe" if os.name == "nt" else "fleetsim_core_run"
+ABI_DRIVER = "fleetsim_abi_run.exe" if os.name == "nt" else "fleetsim_abi_run"
 SENSED_FIELDS = ("range", "pose_x", "pose_y", "pose_yaw", "velocity_v", "velocity_w")
 
 class Capture:
@@ -87,6 +88,9 @@ class ClientCoreTests(unittest.TestCase):
     if not candidate.is_file():
       raise unittest.SkipTest("Build client/ in build/client or set FLEETSIM_CORE_RUN")
     cls.driver = candidate.resolve()
+    cls.abi_driver = Path(os.environ.get("FLEETSIM_ABI_RUN", cls.driver.with_name(ABI_DRIVER))).resolve()
+    if not cls.abi_driver.is_file():
+      raise unittest.SkipTest("Build fleetsim_abi_run or set FLEETSIM_ABI_RUN")
   def setUp(self):
     folder = tempfile.TemporaryDirectory(prefix="fleetsim-parity-")
     self.addCleanup(folder.cleanup)
@@ -99,13 +103,49 @@ class ClientCoreTests(unittest.TestCase):
   def config(self, map_file, robots, **options):
     return dict(map=str(map_file), robot_spec=str(GENERATED / "robots" / "a100.json"),
                 robots=robots, **options)
-  def call_driver(self, **scenario):
-    source, output = (self.folder / name for name in ("scenario.json", "result.msgpack"))
+  def run_driver(self, *, abi=False, **scenario):
+    prefix = "abi" if abi else "core"
+    source, output = (self.folder / f"{prefix}-{suffix}" for suffix in ("scenario.json", "result.msgpack"))
     source.write_text(json.dumps(scenario, allow_nan=False), encoding="utf-8")
-    process = subprocess.run([str(self.driver), str(source), str(output), "--requests"],
+    launcher = self.abi_driver if abi else self.driver
+    cmd = [str(launcher), str(source), str(output)]
+    if not abi:
+      cmd.append("--requests")
+    process = subprocess.run(cmd,
       capture_output=True, text=True, timeout=90)
-    self.assertEqual(process.returncode, 0, process.stderr)
+    self.assertEqual(process.returncode, 0, f"{prefix}: {process.stderr}")
     return msgpack.unpackb(output.read_bytes(), raw=False)
+  def assert_drivers(self, core, abi, directories=()):
+    def normalize(result):
+      return {key: [normalize_message(op) for op in value] if key == "operations"
+              else normalize_message(value) for key, value in result.items() if key != "requests"}
+    def normalize_message(entry):
+      message = entry["message"]
+      for first, second in directories:
+        for path in (first, second):
+          message = message.replace(str(path), "<recordings>").replace(path.as_posix(), "<recordings>")
+      return dict(entry, message=message)
+    self.assert_same(normalize(core), normalize(abi), "C ABI vs core")
+  def call_driver(self, **scenario):
+    directories = []
+    def mirror(options):
+      original = Path(options["directory"])
+      alternative = self.folder / "abi" / original.relative_to(self.folder)
+      directories.append((original, alternative))
+      return dict(options, directory=str(alternative))
+    abi_scenario = scenario.copy()
+    if "recorder" in scenario:
+      abi_scenario["recorder"] = mirror(scenario["recorder"])
+    if "operations" in scenario:
+      abi_scenario["operations"] = [
+        dict(op, recorder=mirror(op["recorder"])) if op["type"] == "attach_recorder" else op
+        for op in scenario["operations"]]
+    core = self.run_driver(**scenario)
+    abi = self.run_driver(abi=True, **abi_scenario)
+    self.assert_drivers(core, abi, directories)
+    for first, second in directories:
+      self.assert_recordings(first, second)
+    return core
   def assert_same(self, expected, actual, location):
     if isinstance(expected, float):
       self.assertIs(type(actual), float, location)
@@ -220,12 +260,16 @@ class ClientCoreTests(unittest.TestCase):
       args["recorder"] = dict(base, directory=str(self.folder / "cpp"))
       reference_recorder = dict(base, directory=str(self.folder / "python"))
     if connect:
-      process = WorldProcess(godot)
-      try:
-        actual = self.call_driver(config=config, operations=operations, endpoint=process.endpoint)
-        self.assertEqual(process.stop(), 0)
-      finally:
-        process.stop(0)
+      def connected(abi):
+        process = WorldProcess(godot)
+        try:
+          result = self.run_driver(abi=abi, config=config, operations=operations, endpoint=process.endpoint)
+          self.assertEqual(process.stop(), 0)
+          return result
+        finally:
+          process.stop(0)
+      actual = connected(False)
+      self.assert_drivers(actual, connected(True))
     else:
       actual = self.call_driver(**args)
     self.assertEqual(actual["launch"]["status"], "ok", actual["launch"]["message"])
@@ -327,20 +371,23 @@ class ClientCoreTests(unittest.TestCase):
     self.assertEqual(result["launch"]["status"], "process")
     self.assertIn("not found", result["launch"]["message"])
   def test_transport_timeout_closes_the_socket(self):
-    with zmq.Context() as context, context.socket(zmq.REP) as silent, ThreadPoolExecutor() as pool:
-      silent.setsockopt(zmq.RCVTIMEO, 3000)
-      port = silent.bind_to_random_port("tcp://127.0.0.1")
-      config = self.config(GENERATED / "test_room.json", ["r"])
-      run = pool.submit(self.call_driver, config=config, operations=[reset(1, 0, 0, 0)] * 2,
-                        endpoint=f"tcp://127.0.0.1:{port}", request_timeout_ms=500)
-      self.assertEqual(msgpack.unpackb(silent.recv(), raw=False)["type"], "configure")
-      silent.send(msgpack.packb(dict(protocol=5, type="configure", robots=["r"])))
-      self.assertEqual(msgpack.unpackb(silent.recv(), raw=False)["type"], "reset")
-      result = run.result()
-      self.assertEqual(result["launch"]["status"], "ok")
-      self.assertEqual(result["configure"]["status"], "ok")
-      self.assertEqual([reply["status"] for reply in result["operations"]], ["timeout", "io"])
-      self.assertEqual(len(result["requests"]), 2)
+    def with_silent_server(abi):
+      with zmq.Context() as context, context.socket(zmq.REP) as silent, ThreadPoolExecutor() as pool:
+        silent.setsockopt(zmq.RCVTIMEO, 3000)
+        port = silent.bind_to_random_port("tcp://127.0.0.1")
+        config = self.config(GENERATED / "test_room.json", ["r"])
+        run = pool.submit(self.run_driver, abi=abi, config=config, operations=[reset(1, 0, 0, 0)] * 2,
+                          endpoint=f"tcp://127.0.0.1:{port}", request_timeout_ms=500)
+        self.assertEqual(msgpack.unpackb(silent.recv(), raw=False)["type"], "configure")
+        silent.send(msgpack.packb(dict(protocol=5, type="configure", robots=["r"])))
+        self.assertEqual(msgpack.unpackb(silent.recv(), raw=False)["type"], "reset")
+        return run.result()
+    result = with_silent_server(False)
+    self.assert_drivers(result, with_silent_server(True))
+    self.assertEqual(result["launch"]["status"], "ok")
+    self.assertEqual(result["configure"]["status"], "ok")
+    self.assertEqual([reply["status"] for reply in result["operations"]], ["timeout", "io"])
+    self.assertEqual(len(result["requests"]), 2)
   def test_a100_yaml_noise_recording_is_exact(self):
     door = "north1_door"
     config = self.config(self.ward_with_motion(), ["z", "a"], noise=str(A100_NOISE))
@@ -449,13 +496,19 @@ class ClientCoreTests(unittest.TestCase):
       physics_dt=0.01, physics_steps_per_control=10, noise=None)
     digest = hashlib.sha256(protocol.encode(original)).hexdigest()[:16]
     directory = self.folder / "blocked"
-    (directory / "configs" / f"{digest}.msgpack").mkdir(parents=True)
+    for base in (directory, self.folder / "abi" / "blocked"):
+      (base / "configs" / f"{digest}.msgpack").mkdir(parents=True)
     result = self.call_driver(config=config, godot=self.godot(), operations=[
       reset(1, 0, 0, 0), dict(type="attach_recorder", recorder={"directory": str(directory)}),
       reset(2, 0, 0, 0), step(0, 0), dict(type="configure", config=config),
-      reset(3, 0, 0, 0), step(0, 0)])
+      reset(3, 0, 0, 0), step(0, 0), dict(type="recorder_status"),
+      dict(type="mark", label="failed"), dict(type="close_recorder")])
     ops = result["operations"]
-    self.assertEqual([op["status"] for op in ops], ["ok", "ok", "invalid_state", "ok", "io", "ok", "ok"])
+    self.assertEqual([op["status"] for op in ops],
+                     ["ok", "ok", "invalid_state", "ok", "ok", "ok", "ok", "io", "io", "io"])
     self.assertEqual(ops[3]["observation"]["seed"], 1)
-    self.assertEqual(ops[-1]["observation"]["seed"], 3)
-    self.assertEqual(ops[-1]["observation"]["step"], 1)
+    self.assertEqual(ops[6]["observation"]["seed"], 3)
+    self.assertEqual(ops[6]["observation"]["step"], 1)
+    self.assertEqual(ops[7], ops[8])
+    self.assertEqual(ops[7], ops[9])
+    self.assertEqual(ops[7], result["close"])

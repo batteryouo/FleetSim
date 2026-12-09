@@ -249,8 +249,9 @@ Install the Python dependencies from `requirements.txt` before running parity.
 python -m unittest tests.test_client_core -v
 ```
 
-The tests find `fleetsim_core_run` under `build/client`. Set
-`FLEETSIM_CORE_RUN` to the executable path for a different build directory.
+The tests find `fleetsim_core_run` and `fleetsim_abi_run` under `build/client`.
+Set `FLEETSIM_CORE_RUN` to the executable path for a different build directory.
+The ABI driver defaults to the same directory. Set `FLEETSIM_ABI_RUN` to override it.
 Use separate build directories when generators share a checkout.
 The driver accepts a scenario JSON and an output MessagePack path. The
 optional `--requests` flag includes the encoded requests alongside results.
@@ -268,6 +269,40 @@ The launcher resolves Godot using the explicit option, `GODOT_BIN`, then
 process. A request timeout closes that connection. Reuse the same
 `Observation` to retain its vector capacity across successful steps.
 Attach an `EpisodeRecorder` before configure to record the configuration for
-the next reset. The recorder expects one writer per directory. If recording
-fails with an I/O error after a successful reply, the World keeps that
-progress and detaches the recorder.
+the next reset. The recorder expects one writer per directory. A recording
+failure stops recording and the World call still returns its result. Read the
+failure through recorder status or close.
+
+## C library
+
+The client build also produces `fleetsim.dll` and its MinGW import library,
+or `libfleetsim.so` with soname `libfleetsim.so.0.1`. Install the shared library
+and its public C99 and C++17 headers to a prefix from the checkout root.
+
+```sh
+cmake --build build/client --parallel 4
+cmake --install build/client --prefix build/fleetsim-install
+```
+
+Add the install prefix to `CMAKE_PREFIX_PATH` when configuring a consumer.
+On Windows, make the installed `bin` directory available on `PATH` for runtime
+DLL lookup. A consumer links the imported target.
+
+```cmake
+find_package(fleetsim CONFIG REQUIRED)
+add_executable(my_program main.c)
+target_link_libraries(my_program PRIVATE fleetsim::fleetsim)
+```
+
+The installed C++ header is `<fleetsim/fleetsim.hpp>`. It uses the shared
+library through `<fleetsim.h>`. Observation views borrow from their observation
+handle until reuse or free. Free configure helper strings with
+`fsim_string_free` and free each handle with its matching function.
+
+Set `GODOT_BIN` to the Godot console executable and run
+`ctest --test-dir build/client --output-on-failure`. The C99 program exercises
+launch, configuration, recording, stepping and all observation views. CTest
+also runs the C++ API example, two independent Worlds on separate threads,
+ABI boundary tests and a separate installed consumer in both languages.
+The World integration tests skip when `GODOT_BIN` is missing. Set
+`FLEETSIM_SIM_DIR` when using a Godot project built outside the source checkout.

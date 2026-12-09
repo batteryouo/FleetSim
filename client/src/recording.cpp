@@ -175,6 +175,7 @@ struct EpisodeRecorder::Impl {
   std::optional<Indexer> indexer;
   Json pending;
   Json doors;
+  Result first_failure;
 
   Impl(fs::path directory_, RecorderOptions options_, uint64_t next_)
     : directory(std::move(directory_)), options(options_), next(next_) {}
@@ -239,14 +240,15 @@ struct EpisodeRecorder::Impl {
     output.close();
   }
 
-  Result failure(const std::system_error& error) {
+  const Result& failure(const std::system_error& error) {
     file.exceptions(std::ios::goodbit);
     if (file.is_open()) file.close();
     file.clear();
     pending = nullptr;
     indexer.reset();
     config.clear();
-    return {Status::io, error.what()};
+    if (first_failure) first_failure = {Status::io, error.what()};
+    return first_failure;
   }
 };
 
@@ -347,6 +349,7 @@ Result EpisodeRecorder::observe(const Json& request, const Json& reply, bool res
 
 Result EpisodeRecorder::mark(std::string_view label, const std::optional<std::string>& robot,
                              const Json& data) {
+  if (!status()) return status();
   if (impl_->pending.is_null()) return {Status::invalid_state, "No episode is being recorded"};
   if (!data.is_object()) return {Status::invalid_argument, "Mark data must be a JSON object"};
   Json mark = {{"label", label}, {"data", data}};
@@ -355,7 +358,12 @@ Result EpisodeRecorder::mark(std::string_view label, const std::optional<std::st
   return {};
 }
 
+const Result& EpisodeRecorder::status() const noexcept {
+  return impl_->first_failure;
+}
+
 Result EpisodeRecorder::close() {
+  if (!status()) return status();
   try {
     impl_->finish();
     return {};

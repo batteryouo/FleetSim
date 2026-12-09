@@ -1,0 +1,70 @@
+#include <fleetsim/fleetsim.hpp>
+
+#include <cstdlib>
+#include <cstring>
+#include <future>
+#include <iostream>
+
+namespace {
+
+std::vector<double> episode(const std::filesystem::path& map, const std::filesystem::path& spec,
+                            const std::filesystem::path& noise) {
+  auto world = fleetsim::World::launch();
+  world.configure(fleetsim::Config::from_files(map, spec, noise, {"r0", "r1"}));
+  auto observation = world.reset(7, {{1, 0, 0}, {2, 4, 1.5}});
+  std::vector<fleetsim::Action> actions{{0.5, 0.1}, {0.3, -0.2}};
+  world.step(actions, observation);
+  fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
+  if (ranges.size() != 400 || observation.step() != 1 || !observation.robot(0).has_sensed()) {
+    throw std::runtime_error("Unexpected example observation");
+  }
+  std::vector<double> output;
+  for (unsigned i = 0; i < 25; ++i) {
+    output.push_back(observation.time());
+    if (observation.robot_count() != 2 || observation.event_count() != 0) {
+      throw std::runtime_error("Unexpected trajectory");
+    }
+    for (size_t j = 0; j < observation.robot_count(); ++j) {
+      const auto robot = observation.robot(j);
+      const auto pose = robot.pose(), sensed_pose = robot.sensed_pose();
+      const auto velocity = robot.velocity(), sensed_velocity = robot.sensed_velocity();
+      output.insert(output.end(), pose.begin(), pose.end());
+      output.insert(output.end(), velocity.begin(), velocity.end());
+      output.insert(output.end(), sensed_pose.begin(), sensed_pose.end());
+      output.insert(output.end(), sensed_velocity.begin(), sensed_velocity.end());
+      const auto scan = robot.scan().ranges(), sensed_scan = robot.sensed_scan().ranges();
+      output.insert(output.end(), scan.begin(), scan.end());
+      output.insert(output.end(), sensed_scan.begin(), sensed_scan.end());
+    }
+    world.step(actions, observation);
+  }
+  world.close();
+  return output;
+}
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (!std::getenv("GODOT_BIN") || !*std::getenv("GODOT_BIN")) {
+    std::cout << "Set GODOT_BIN to run the C++ World test\n";
+    return 77;
+  }
+  if (argc != 5) return 2;
+  try {
+    const auto run = [&] { return episode(argv[2], argv[3], argv[4]); };
+    if (std::string_view(argv[1]) == "example") {
+      run();
+    } else if (std::string_view(argv[1]) == "threads") {
+      auto future = std::async(std::launch::async, run);
+      const auto a = run(), b = future.get();
+      if (a.size() != b.size() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) != 0) {
+        throw std::runtime_error("Independent Worlds returned different trajectories");
+      }
+    } else {
+      return 2;
+    }
+    return 0;
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}

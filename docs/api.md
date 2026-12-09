@@ -136,6 +136,14 @@ the `fsim_` prefix. C99 is enough to include the header.
   An array length that does not match the configured robot count, an index out
   of range, or a `struct_size` smaller than the first released size gives
   `FSIM_INVALID_ARGUMENT`.
+- **Plain accessors** return a value instead of `fsim_status`: the observation
+  seed, step, time, counts, pedestrian arrays and pedestrian ID. With valid
+  arguments they cannot fail. With a `NULL` handle or an index out of range they
+  return 0, 0.0 or `NULL` and set `fsim_last_error()`. A zero from an accessor
+  is therefore not an error signal; callers that need to tell the difference
+  check their arguments first. `fsim_api_version`, `fsim_protocol_version`,
+  `fsim_status_name` and `fsim_last_error` never fail and never set the last
+  error.
 - **Strings** are UTF-8 and null-terminated. Strings returned through a view are
   owned by the handle that returned them. Strings returned through `char**`
   belong to the caller and are released with `fsim_string_free`.
@@ -318,7 +326,8 @@ size_t      fsim_observation_door_count(const fsim_observation* observation);
 fsim_status fsim_observation_door(const fsim_observation* observation, size_t index, fsim_door_view* view);
 size_t      fsim_observation_obstacle_count(const fsim_observation* observation);
 fsim_status fsim_observation_obstacle(const fsim_observation* observation, size_t index, fsim_obstacle_view* view);
-/* Pedestrian ground truth as contiguous arrays; count is 0 when not observed. */
+/* Pedestrian ground truth as contiguous arrays; count is 0 when not observed.
+   Each output pointer may be NULL when not wanted; with count 0 the arrays are NULL. */
 size_t      fsim_observation_pedestrians(const fsim_observation* observation,
                                          const double** poses,       /* count * 3 */
                                          const double** velocities,  /* count * 2 */
@@ -517,7 +526,7 @@ model; none is part of 0.1.
 |---|---|---|---|
 | 1 | C++ client core in `client/`: codec, transport, launcher, configure/reset/step/close | Same ground truth as `env.World` for the same inputs | Done |
 | 2 | Noise and recording in the client core | Recording files identical to `env/`; sensed values as in Determinism; the replay viewer loads them | Done |
-| 3 | C ABI and C++ header | A C program runs an episode | |
+| 3 | C ABI and C++ header | A C program runs an episode | Done |
 | 4 | Python binding | Parity tests against `env.World` pass | |
 | 5 | Map queries | Points, doors and zones of the synthetic map are listed | |
 

@@ -46,6 +46,7 @@ struct World::Impl {
   std::shared_ptr<EpisodeRecorder> recorder;
   bool mask_pedestrians = false;
   bool mask_obstacles = false;
+  bool closed = false;
 
   void detach_recorder() noexcept {
     recorder->release();
@@ -70,7 +71,7 @@ struct World::Impl {
 
   Result observe(const Json& message, std::string_view type, uint64_t seed, Observation& out) {
     const bool resetting = type == "reset";
-    if (resetting && recorder && !recorder->configured()) {
+    if (resetting && recorder && recorder->status() && !recorder->configured()) {
       return {Status::invalid_state, "The recorder was attached after configure; configure the World again"};
     }
     msgpack::object_handle reply;
@@ -84,7 +85,7 @@ struct World::Impl {
       if (pending.step != step || pending.seed != seed) {
         return {Status::malformed, "Unexpected seed or step in World observation"};
       }
-      if (recorder && (resetting || recorder->recording())) {
+      if (recorder && recorder->status() && (resetting || recorder->recording())) {
         recorded_reply = wire::to_json(reply.get());
       }
     } catch (const std::invalid_argument& error) {
@@ -96,13 +97,7 @@ struct World::Impl {
     out = pending;
     std::swap(current, pending);
     in_episode = true;
-    if (!recorded_reply.is_null()) {
-      if (auto result = recorder->observe(message, recorded_reply, resetting); !result) {
-        // A successful World reply already advanced the episode.
-        detach_recorder();
-        return result;
-      }
-    }
+    if (!recorded_reply.is_null()) recorder->observe(message, recorded_reply, resetting);
     return {};
   }
 };
@@ -110,7 +105,9 @@ struct World::Impl {
 Result config_from_files(const std::filesystem::path& map, const std::filesystem::path& robot_spec,
                          const std::filesystem::path& noise, Json& config) {
   try {
-    Json result = {{"map", load_json(map)}, {"robot_spec", load_json(robot_spec)}};
+    Json result = Json::object();
+    result["map"] = load_json(map);
+    result["robot_spec"] = load_json(robot_spec);
     if (!noise.empty()) {
       result["noise"] = load_noise_file(noise);
     }
@@ -212,7 +209,8 @@ Result World::configure(const Json& config) {
     return invalid(error.what());
   }
   msgpack::object_handle reply;
-  const auto sent = impl_->recorder ? recording_detail::observed_configure(message) : message;
+  const bool recording = impl_->recorder && impl_->recorder->status();
+  const auto sent = recording ? recording_detail::observed_configure(message) : message;
   if (auto result = impl_->request(sent, "configure", reply); !result) {
     return result;
   }
@@ -224,14 +222,11 @@ Result World::configure(const Json& config) {
   impl_->robots = std::move(ids);
   impl_->in_episode = false;
   impl_->noise = std::move(noise);
-  impl_->mask_pedestrians = impl_->recorder && recording_detail::hides(message, "pedestrians");
-  impl_->mask_obstacles = impl_->recorder && recording_detail::hides(message, "obstacles");
-  if (impl_->recorder) {
+  impl_->mask_pedestrians = recording && recording_detail::hides(message, "pedestrians");
+  impl_->mask_obstacles = recording && recording_detail::hides(message, "obstacles");
+  if (recording) {
     const Json canonical = impl_->noise ? impl_->noise->spec() : Json(nullptr);
-    if (auto result = impl_->recorder->configure(message, canonical); !result) {
-      impl_->detach_recorder();
-      return result;
-    }
+    impl_->recorder->configure(message, canonical);
   }
   return {};
 }
@@ -320,6 +315,9 @@ Result World::attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder) 
 }
 
 Result World::close() {
+  if (impl_->closed) return {Status::io, "The transport is closed"};
+  impl_->closed = true;
+  const bool was_open = impl_->transport.open();
   // A launched World that already exited cannot reply, so the close request is skipped.
   if (impl_->transport.open() && (!impl_->process || !impl_->process->exited())) {
     try {
@@ -336,9 +334,17 @@ Result World::close() {
   if (impl_->recorder) {
     auto result = impl_->recorder->close();
     impl_->detach_recorder();
-    return result;
+    if (!result) return result;
   }
-  return {};
+  return was_open ? Result{} : Result{Status::io, "The transport is closed"};
+}
+
+bool World::connected() const noexcept {
+  return impl_->transport.open();
+}
+
+size_t World::robot_count() const noexcept {
+  return impl_->robots.size();
 }
 
 std::string World::server_log() const {

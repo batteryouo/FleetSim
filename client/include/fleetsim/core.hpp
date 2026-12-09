@@ -140,6 +140,7 @@ public:
 
   Result mark(std::string_view label, const std::optional<std::string>& robot,
               const Json& data = Json::object());
+  const Result& status() const noexcept;
   Result close();
 
 private:
@@ -174,6 +175,8 @@ public:
               Observation& out);
   Result attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder);
   Result close();
+  bool connected() const noexcept;
+  size_t robot_count() const noexcept;
   std::string server_log() const;
 
   // The byte view is valid only during the callback. Do not reenter the World from the callback.

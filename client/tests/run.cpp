@@ -186,6 +186,8 @@ Json run(const Json& scenario, const std::filesystem::path& directory, bool capt
         result = attach_recorder(operation.at("recorder"));
       } else if (type == "close_recorder") {
         result = recorder ? recorder->close() : Result{Status::invalid_state, "No recorder"};
+      } else if (type == "recorder_status") {
+        result = recorder ? recorder->status() : Result{Status::invalid_state, "No recorder"};
       } else {
         throw std::invalid_argument("Unrecognized scenario operation");
       }

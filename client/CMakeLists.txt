@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 project(FleetSimClient LANGUAGES C CXX)
 include(FetchContent)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # libzmq's project still declares a pre-3.5 policy version.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4 AND NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
@@ -58,6 +61,7 @@ FetchContent_Declare(ryu
   SOURCE_SUBDIR ryu
 )
 FetchContent_MakeAvailable(libzmq msgpack_cxx nlohmann_json ryu)
+set_property(DIRECTORY "${libzmq_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
 block()
   # Scope the old-minimum-version diagnostic to the pinned yaml-cpp subproject.
   if(DEFINED CACHE{CMAKE_WARN_DEPRECATED})
@@ -98,6 +102,41 @@ if(MINGW)
   target_compile_definitions(fleetsim_core PRIVATE ZMQ_STATIC)
 endif()
 
+add_library(fleetsim SHARED src/abi/abi.cpp)
+add_library(fleetsim::fleetsim ALIAS fleetsim)
+target_link_libraries(fleetsim PRIVATE fleetsim_core)
+target_compile_definitions(fleetsim PRIVATE FSIM_BUILD_LIBRARY)
+target_include_directories(fleetsim PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+)
+set_target_properties(fleetsim PROPERTIES
+  VERSION 0.1.0 SOVERSION 0.1 CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
+)
+if(WIN32)
+  set_target_properties(fleetsim PROPERTIES PREFIX "")
+  if(MINGW)
+    target_link_options(fleetsim PRIVATE -static -static-libgcc -static-libstdc++)
+  endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_link_options(fleetsim PRIVATE "LINKER:--exclude-libs,ALL"
+    "LINKER:--version-script,${CMAKE_CURRENT_SOURCE_DIR}/src/abi/exports.map")
+  set_property(TARGET fleetsim APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/abi/exports.map")
+endif()
+
+set(package_directory "${CMAKE_INSTALL_LIBDIR}/cmake/fleetsim")
+configure_package_config_file(cmake/fleetsim-config.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/fleetsim-config.cmake"
+  INSTALL_DESTINATION "${package_directory}")
+write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/fleetsim-config-version.cmake"
+  VERSION 0.1.0 COMPATIBILITY SameMinorVersion)
+install(TARGETS fleetsim EXPORT fleetsim-targets)
+install(FILES include/fleetsim.h DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+install(FILES include/fleetsim/fleetsim.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/fleetsim")
+install(EXPORT fleetsim-targets NAMESPACE fleetsim:: DESTINATION "${package_directory}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/fleetsim-config.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/fleetsim-config-version.cmake" DESTINATION "${package_directory}")
+
 add_executable(fleetsim_core_run tests/run.cpp)
 add_executable(fleetsim_core_test tests/core_test.cpp)
 add_executable(fleetsim_phase2_test tests/phase2_test.cpp)
@@ -108,8 +147,8 @@ foreach(target IN ITEMS fleetsim_core_run fleetsim_core_test fleetsim_phase2_tes
   target_compile_definitions(${target} PRIVATE MSGPACK_NO_BOOST)
 endforeach()
 
-foreach(target IN ITEMS fleetsim_core fleetsim_core_run fleetsim_core_test fleetsim_phase2_test)
-  target_compile_features(${target} PUBLIC cxx_std_17)
+foreach(target IN ITEMS fleetsim fleetsim_core fleetsim_core_run fleetsim_core_test fleetsim_phase2_test)
+  target_compile_features(${target} PRIVATE cxx_std_17)
   set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
   if(MSVC)
     target_compile_options(${target} PRIVATE /W4 /fp:strict)
@@ -126,3 +165,43 @@ add_test(NAME core_noise_streams COMMAND fleetsim_phase2_test streams)
 add_test(NAME core_noise_quantization COMMAND fleetsim_phase2_test quantization)
 add_test(NAME core_noise_validation COMMAND fleetsim_phase2_test validation)
 add_test(NAME core_recording_formats COMMAND fleetsim_phase2_test formats)
+
+add_executable(fleetsim_abi_run tests/abi_run.cpp)
+target_include_directories(fleetsim_abi_run SYSTEM PRIVATE "${nlohmann_json_SOURCE_DIR}/..")
+add_executable(fleetsim_abi_test tests/abi_test.cpp)
+target_include_directories(fleetsim_abi_test PRIVATE src)
+target_include_directories(fleetsim_abi_test SYSTEM PRIVATE "${nlohmann_json_SOURCE_DIR}/..")
+target_link_libraries(fleetsim_abi_test PRIVATE Threads::Threads)
+add_executable(fleetsim_cpp_test tests/cpp_test.cpp)
+target_link_libraries(fleetsim_cpp_test PRIVATE Threads::Threads)
+foreach(target IN ITEMS fleetsim_abi_run fleetsim_abi_test fleetsim_cpp_test)
+  target_link_libraries(${target} PRIVATE fleetsim::fleetsim)
+  set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+  if(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /fp:strict)
+  else()
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -fno-fast-math -ffp-contract=off)
+  endif()
+endforeach()
+add_executable(fleetsim_c_test tests/c_smoke.c)
+target_link_libraries(fleetsim_c_test PRIVATE fleetsim::fleetsim)
+set_target_properties(fleetsim_c_test PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+if(MSVC)
+  target_compile_options(fleetsim_c_test PRIVATE /W4)
+else()
+  target_compile_options(fleetsim_c_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+include(tests/ward-fixture.cmake)
+set(test_spec "${CMAKE_CURRENT_SOURCE_DIR}/../sim/generated/robots/a100.json")
+set(test_noise "${CMAKE_CURRENT_SOURCE_DIR}/../spec/noise/a100.yaml")
+add_test(NAME abi_units COMMAND fleetsim_abi_test)
+add_test(NAME abi_c99 COMMAND fleetsim_c_test "${test_ward}" "${test_spec}" "${test_noise}"
+  "${CMAKE_CURRENT_BINARY_DIR}/c-recordings")
+add_test(NAME abi_cpp_example COMMAND fleetsim_cpp_test example "${test_ward}" "${test_spec}" "${test_noise}")
+add_test(NAME abi_two_worlds COMMAND fleetsim_cpp_test threads "${test_ward}" "${test_spec}" "${test_noise}")
+set_tests_properties(abi_c99 abi_cpp_example abi_two_worlds PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+add_test(NAME abi_installed_consumer COMMAND "${CMAKE_COMMAND}"
+  "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer"
+  "-DGENERATOR=${CMAKE_GENERATOR}" "-DCC=${CMAKE_C_COMPILER}" "-DCXX=${CMAKE_CXX_COMPILER}"
+  "-DMAKE=${CMAKE_MAKE_PROGRAM}" "-DCONFIG=$<CONFIG>"
+  -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer/install-test.cmake")
