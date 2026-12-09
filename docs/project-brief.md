@@ -1,8 +1,8 @@
-# Project Brief: Cadence
+# Project Brief: FleetSim
 
 ## Purpose
 
-Cadence is a lightweight multi-robot simulation environment for training and evaluating multi-robot navigation policies, and later multi-robot dispatch. It replaces Gazebo for these workloads because Gazebo proved too heavy when simulating several robots during training.
+FleetSim is a lightweight multi-robot simulation environment for training and evaluating multi-robot navigation policies. It is an environment, not a task model: task-level work such as dispatch belongs to consumer projects that use its API. It replaces Gazebo for these workloads because Gazebo proved too heavy when simulating several robots during training.
 
 The project takes a game-development approach: scenes are generated from data, Godot runs the simulation, and Python hosts the agents and training code.
 
@@ -121,15 +121,16 @@ This language migration is separate from the stage 2 analytic lidar option.
 - Pedestrian motion uses a portable deterministic C++17 planner and ORCA-style local avoidance under World lockstep (walk to a destination, pause, optionally avoid active robots). Godot NavigationServer and its RVO workers are not used.
 - Their behavior is seeded and therefore reproducible.
 
-## Python Interface
+## Client Interface
 
-- The Python side exposes the environment through the PettingZoo Parallel API.
-- The bridge client handles transport, serialization, and lockstep synchronization.
+- The environment is exposed through a C ABI with C++ and Python bindings; see `docs/api.md`. The current Python client is `env/`.
+- The client core handles transport, serialization, lockstep synchronization, sensor noise and recording.
+- Adapters such as Gymnasium or PettingZoo may wrap a binding; they are not the primary interface.
 
 ## Repository Layout
 
 ```
-cadence/
+FleetSim/
 ├── AGENTS.md
 ├── CLAUDE.md
 ├── docs/
@@ -154,7 +155,7 @@ cadence/
 │   ├── native/         # Tracked .gdextension descriptor; bin/ is ignored
 │   ├── tests/          # Headless Godot test scripts
 │   └── generated/      # Generated assets; never edit by hand
-├── env/                # Python bridge client and PettingZoo wrapper
+├── env/                # Python client (reference for the API bindings)
 ├── tools/              # Benchmark tooling; URDF and occupancy-grid converters
 └── tests/
 ```
