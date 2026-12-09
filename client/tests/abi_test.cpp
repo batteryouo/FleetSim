@@ -1,5 +1,6 @@
 #include "abi/handles.hpp"
 
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -38,6 +39,10 @@ void test_plain() {
     const double *poses = &placeholder, *vel = &placeholder, *legs = &placeholder;
     return fsim_observation_pedestrians(nullptr, &poses, &vel, &legs) == 0 && !poses && !vel && !legs;
   });
+  plain_null([] { return fsim_map_id(nullptr) == nullptr; });
+  plain_null([] { return fsim_map_version(nullptr) == 0; });
+  plain_null([] { return fsim_map_annotation_count(nullptr, FSIM_ANNOTATION_ALL) == 0; });
+  plain_null([] { return fsim_map_primitive_count(nullptr) == 0; });
 
   fsim_observation obs;
   double placeholder = 1.0;
@@ -90,6 +95,11 @@ void test_structs_and_arguments() {
   check(fsim_world_step(world, zero, 1, nullptr, 0, &output) == FSIM_INVALID_ARGUMENT && !output,
     "wrong action count");
   check(fsim_world_step(world, zero, 0, nullptr, 1, &output) == FSIM_NULL_ARGUMENT, "null command array");
+  fsim_map* map = nullptr;
+  check(fsim_world_map(nullptr, &map) == FSIM_NULL_ARGUMENT, "map of a NULL World");
+  check(fsim_world_map(world, nullptr) == FSIM_NULL_ARGUMENT, "NULL World map output");
+  check(fsim_world_map(world, &map) == FSIM_INVALID_STATE && !map && std::strstr(fsim_last_error(), "Configure"),
+    "map before configure");
 
   fsim_observation obs;
   obs.current.value.robots.push_back(fleetsim::core::RobotObservation{});
@@ -132,6 +142,147 @@ void test_structs_and_arguments() {
   fsim_observation_free(nullptr);
 }
 
+// Every value of every view, with finders checked against the index, so that reads compare as strings.
+std::string snapshot(const fsim_map* map) {
+  std::string result;
+  const auto add = [&](const void* data, size_t size) { result.append(static_cast<const char*>(data), size); };
+  const auto text = [&](const char* value) { result.append(value ? value : "<NULL>").push_back('\0'); };
+  fsim_annotation_view view{}, found{};
+  view.struct_size = found.struct_size = sizeof(view);
+  for (int32_t kind = FSIM_ANNOTATION_ALL; kind <= FSIM_ANNOTATION_OTHER; ++kind) {
+    for (size_t i = 0; i < fsim_map_annotation_count(map, kind); ++i) {
+      if (fsim_map_annotation(map, kind, i, &view) != FSIM_OK) return "annotation failed";
+      if (fsim_map_find(map, view.id, &found) != FSIM_OK || found.json != view.json) return "find failed";
+      text(view.id);
+      add(&view.kind, sizeof(view.kind));
+      text(view.label);
+      text(view.room);
+      add(view.center, sizeof(view.center));
+      add(view.size, sizeof(view.size));
+      add(&view.yaw, sizeof(view.yaw));
+      add(&view.width, sizeof(view.width));
+      add(&view.has_nav_point, sizeof(view.has_nav_point));
+      add(view.nav_point, sizeof(view.nav_point));
+      add(&view.has_motion, sizeof(view.has_motion));
+      text(view.json);
+    }
+  }
+  fsim_primitive_view box{}, found_box{};
+  box.struct_size = found_box.struct_size = sizeof(box);
+  for (size_t i = 0; i < fsim_map_primitive_count(map); ++i) {
+    if (fsim_map_primitive(map, i, &box) != FSIM_OK) return "primitive failed";
+    if (fsim_map_find_primitive(map, box.id, &found_box) != FSIM_OK || found_box.json != box.json) {
+      return "find_primitive failed";
+    }
+    text(box.id);
+    add(box.center, sizeof(box.center));
+    add(box.size, sizeof(box.size));
+    add(&box.yaw, sizeof(box.yaw));
+    add(&box.z_min, sizeof(box.z_min));
+    add(&box.z_max, sizeof(box.z_max));
+    text(box.kind);
+    add(&box.lidar_transparent, sizeof(box.lidar_transparent));
+    text(box.json);
+  }
+  return result;
+}
+
+void test_maps(const char* path) {
+  fsim_map* map = nullptr;
+  check(fsim_map_load(nullptr, &map) == FSIM_NULL_ARGUMENT && !map, "NULL map path");
+  check(fsim_map_load(path, nullptr) == FSIM_NULL_ARGUMENT, "NULL map output");
+  check(fsim_map_load("missing-map-for-abi-case.json", &map) == FSIM_IO && !map, "missing map file");
+  check(fsim_map_load(path, &map) == FSIM_OK && map, "load the map");
+  const std::unique_ptr<fsim_map, decltype(&fsim_map_free)> guard(map, fsim_map_free);
+  fsim_map_free(nullptr);
+
+  prior_error();
+  std::string prior = fsim_last_error();
+  const size_t all = fsim_map_annotation_count(map, FSIM_ANNOTATION_ALL);
+  const size_t zones = fsim_map_annotation_count(map, FSIM_ANNOTATION_ZONE);
+  const size_t boxes = fsim_map_primitive_count(map);
+  check(std::strcmp(fsim_map_id(map), "synthetic_ward") == 0 && fsim_map_version(map) == 2 && all > zones &&
+    zones > 0 && boxes > 0 && prior == fsim_last_error(), "plain accessors with valid arguments");
+  for (const int32_t kind : {-1, 5}) {
+    prior_error();
+    check(fsim_map_annotation_count(map, kind) == 0 && std::strstr(fsim_last_error(), "kind"), "unknown kind count");
+  }
+
+  fsim_annotation_view view{};
+  view.struct_size = sizeof(view);
+  fsim_primitive_view box{};
+  box.struct_size = sizeof(box);
+  check(fsim_map_annotation(nullptr, FSIM_ANNOTATION_ALL, 0, &view) == FSIM_NULL_ARGUMENT, "NULL map annotation");
+  check(fsim_map_annotation(map, FSIM_ANNOTATION_ALL, 0, nullptr) == FSIM_NULL_ARGUMENT, "NULL annotation view");
+  check(fsim_map_find(nullptr, "spawn", &view) == FSIM_NULL_ARGUMENT, "find in a NULL map");
+  check(fsim_map_find(map, nullptr, &view) == FSIM_NULL_ARGUMENT, "find a NULL ID");
+  check(fsim_map_find(map, "spawn", nullptr) == FSIM_NULL_ARGUMENT, "find without a view");
+  check(fsim_map_primitive(nullptr, 0, &box) == FSIM_NULL_ARGUMENT, "NULL map primitive");
+  check(fsim_map_primitive(map, 0, nullptr) == FSIM_NULL_ARGUMENT, "NULL primitive view");
+  check(fsim_map_find_primitive(nullptr, "rail_part0", &box) == FSIM_NULL_ARGUMENT, "find_primitive in a NULL map");
+  check(fsim_map_find_primitive(map, nullptr, &box) == FSIM_NULL_ARGUMENT, "find_primitive with a NULL ID");
+  check(fsim_map_find_primitive(map, "rail_part0", nullptr) == FSIM_NULL_ARGUMENT, "find_primitive without a view");
+
+  view.id = "untouched";
+  check(fsim_map_annotation(map, 5, 0, &view) == FSIM_INVALID_ARGUMENT && std::strstr(fsim_last_error(), "kind"),
+    "unknown kind view");
+  check(fsim_map_annotation(map, -1, 0, &view) == FSIM_INVALID_ARGUMENT, "negative kind view");
+  check(fsim_map_annotation(map, FSIM_ANNOTATION_ALL, all, &view) == FSIM_INVALID_ARGUMENT &&
+    std::strstr(fsim_last_error(), "range"), "annotation bounds");
+  check(fsim_map_annotation(map, FSIM_ANNOTATION_ZONE, zones, &view) == FSIM_INVALID_ARGUMENT, "zone bounds");
+  check(fsim_map_annotation(map, FSIM_ANNOTATION_OTHER, 0, &view) == FSIM_INVALID_ARGUMENT, "no other kinds");
+  check(fsim_map_find(map, "missing_id", &view) == FSIM_INVALID_ARGUMENT &&
+    std::strstr(fsim_last_error(), "missing_id"), "unknown annotation ID");
+  check(fsim_map_find(map, "rail_part0", &view) == FSIM_INVALID_ARGUMENT, "primitive ID as annotation ID");
+  check(std::strcmp(view.id, "untouched") == 0, "rejected annotation calls wrote the view");
+  box.id = "untouched";
+  check(fsim_map_primitive(map, boxes, &box) == FSIM_INVALID_ARGUMENT && std::strstr(fsim_last_error(), "range"),
+    "primitive bounds");
+  check(fsim_map_find_primitive(map, "spawn", &box) == FSIM_INVALID_ARGUMENT &&
+    std::strstr(fsim_last_error(), "spawn"), "annotation ID as primitive ID");
+  check(std::strcmp(box.id, "untouched") == 0, "rejected primitive calls wrote the view");
+
+  struct ShortView { uint32_t size; const char* id; };
+  ShortView short_view{sizeof(ShortView), "untouched"};
+  check(fsim_map_annotation(map, FSIM_ANNOTATION_ALL, 0, reinterpret_cast<fsim_annotation_view*>(&short_view)) ==
+    FSIM_INVALID_ARGUMENT && std::strcmp(short_view.id, "untouched") == 0, "truncated annotation view");
+  check(fsim_map_find_primitive(map, "rail_part0", reinterpret_cast<fsim_primitive_view*>(&short_view)) ==
+    FSIM_INVALID_ARGUMENT && std::strcmp(short_view.id, "untouched") == 0, "truncated primitive view");
+  struct LongAnnotation { fsim_annotation_view base; uint64_t extension; };
+  LongAnnotation long_annotation{};
+  long_annotation.base.struct_size = sizeof(LongAnnotation);
+  long_annotation.extension = 42;
+  check(fsim_map_find(map, "spawn", &long_annotation.base) == FSIM_OK &&
+    long_annotation.base.struct_size == sizeof(LongAnnotation) && long_annotation.extension == 42 &&
+    long_annotation.base.kind == FSIM_ANNOTATION_ZONE && !long_annotation.base.has_nav_point &&
+    !long_annotation.base.room && long_annotation.base.label, "larger annotation view");
+  struct LongPrimitive { fsim_primitive_view base; uint64_t extension; };
+  LongPrimitive long_primitive{};
+  long_primitive.base.struct_size = sizeof(LongPrimitive);
+  long_primitive.extension = 42;
+  check(fsim_map_find_primitive(map, "rail_part0", &long_primitive.base) == FSIM_OK &&
+    long_primitive.base.struct_size == sizeof(LongPrimitive) && long_primitive.extension == 42 &&
+    std::strcmp(long_primitive.base.kind, "static") == 0, "larger primitive view");
+
+  prior_error();
+  prior = fsim_last_error();
+  check(fsim_map_find(map, "spawn", &view) == FSIM_OK && fsim_map_primitive(map, 0, &box) == FSIM_OK &&
+    prior == fsim_last_error(), "successful views keep the error");
+
+  const auto reference = snapshot(map);
+  check(reference.size() > 1000 && reference.find("failed") == std::string::npos, "map snapshot");
+  std::atomic<int> mismatches{0};
+  const auto read = [&] {
+    for (int i = 0; i < 200; ++i) {
+      if (snapshot(map) != reference) ++mismatches;
+    }
+  };
+  std::thread first(read), second(read);
+  first.join();
+  second.join();
+  check(mismatches == 0, "concurrent reads of one map");
+}
+
 void test_errors() {
   constexpr const char* names[] = {"ok", "invalid_argument", "invalid_state", "step_mismatch",
     "unsupported", "internal", "protocol_version", "malformed", "io", "timeout", "process", "null_argument"};
@@ -154,10 +305,13 @@ void test_errors() {
 }
 }  // namespace
 
-int main() {
+// Usage: fleetsim_abi_test SYNTHETIC_WARD_JSON
+int main(int argc, char** argv) {
+  if (argc != 2) return 2;
   try {
     test_plain();
     test_structs_and_arguments();
+    test_maps(argv[1]);
     test_errors();
     return 0;
   } catch (const std::exception& error) {

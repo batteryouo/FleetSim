@@ -16,6 +16,11 @@ DOOR_CLOSE = 4
 KEEP_ALL = 0
 KEEP_INCIDENTS = 1
 DOOR_STATES = ("closed", "opening", "open", "closing")
+ANNOTATION_ALL = 0
+ANNOTATION_POINT = 1
+ANNOTATION_DOOR = 2
+ANNOTATION_ZONE = 3
+ANNOTATION_OTHER = 4
 
 class Error(RuntimeError):
   """A failure reported by the library: `code` is the fsim_status value and `name` its status name."""
@@ -59,13 +64,24 @@ class DoorView(C.Structure):
 class ObstacleView(C.Structure):
   _fields_ = [("struct_size", C.c_uint32), ("id", C.c_char_p), ("type", C.c_char_p), ("pose", C.c_double * 3)]
 
+class AnnotationView(C.Structure):
+  _fields_ = [("struct_size", C.c_uint32), ("id", C.c_char_p), ("kind", C.c_int32), ("label", C.c_char_p),
+              ("room", C.c_char_p), ("center", C.c_double * 2), ("size", C.c_double * 2), ("yaw", C.c_double),
+              ("width", C.c_double), ("has_nav_point", C.c_int32), ("nav_point", C.c_double * 2),
+              ("has_motion", C.c_int32), ("json", C.c_char_p)]
+
+class PrimitiveView(C.Structure):
+  _fields_ = [("struct_size", C.c_uint32), ("id", C.c_char_p), ("center", C.c_double * 2),
+              ("size", C.c_double * 2), ("yaw", C.c_double), ("z_min", C.c_double), ("z_max", C.c_double),
+              ("kind", C.c_char_p), ("lidar_transparent", C.c_int32), ("json", C.c_char_p)]
+
 class RecorderOptions(C.Structure):
   _fields_ = [("struct_size", C.c_uint32), ("keep", C.c_int32), ("include_scans", C.c_int32)]
 
 STRUCTS = {"fsim_launch_options": LaunchOptions, "fsim_reset_options": ResetOptions, "fsim_command": Command,
            "fsim_scan": ScanView, "fsim_robot_view": RobotView, "fsim_event_view": EventView,
-           "fsim_door_view": DoorView, "fsim_obstacle_view": ObstacleView,
-           "fsim_recorder_options": RecorderOptions}
+           "fsim_door_view": DoorView, "fsim_obstacle_view": ObstacleView, "fsim_annotation_view": AnnotationView,
+           "fsim_primitive_view": PrimitiveView, "fsim_recorder_options": RecorderOptions}
 
 def library_path() -> Path:
   """The library file: `FLEETSIM_LIBRARY` if set, otherwise the file bundled next to this package."""
@@ -104,6 +120,17 @@ def _declare(lib):
     "fsim_observation_pedestrians": (Z, [H, P(H), P(H), P(H)]),
     "fsim_observation_pedestrian_id": (C.c_char_p, [H, Z]),
     "fsim_observation_free": (None, [H]),
+    "fsim_map_load": (S, [C.c_char_p, P(H)]),
+    "fsim_world_map": (S, [H, P(H)]),
+    "fsim_map_free": (None, [H]),
+    "fsim_map_id": (C.c_char_p, [H]),
+    "fsim_map_version": (C.c_uint32, [H]),
+    "fsim_map_annotation_count": (Z, [H, S]),
+    "fsim_map_annotation": (S, [H, S, Z, P(AnnotationView)]),
+    "fsim_map_find": (S, [H, C.c_char_p, P(AnnotationView)]),
+    "fsim_map_primitive_count": (Z, [H]),
+    "fsim_map_primitive": (S, [H, Z, P(PrimitiveView)]),
+    "fsim_map_find_primitive": (S, [H, C.c_char_p, P(PrimitiveView)]),
     "fsim_recorder_open": (S, [C.c_char_p, P(RecorderOptions), P(H)]),
     "fsim_world_attach_recorder": (S, [H, H]),
     "fsim_recorder_mark": (S, [H, C.c_char_p, C.c_char_p, C.c_char_p]),

@@ -298,12 +298,18 @@ The installed C++ header is `<fleetsim/fleetsim.hpp>`. It uses the shared
 library through `<fleetsim.h>`. Observation views borrow from their observation
 handle until reuse or free. Free configure helper strings with
 `fsim_string_free` and free each handle with its matching function.
+`fsim_map_load` reads a compiled map, and `fsim_world_map` returns the map of
+the last successful configure. Each returns an immutable map handle that does
+not depend on the World; several threads may read it at once, and its views
+borrow from it until it is freed.
 
 Set `GODOT_BIN` to the Godot console executable and run
 `ctest --test-dir build/client --output-on-failure`. The C99 program exercises
 launch, configuration, recording, stepping and all observation views. CTest
 also runs the C++ API example, two independent Worlds on separate threads,
 ABI boundary tests and a separate installed consumer in both languages.
+`map_c99` lists the points, doors and zones of the synthetic ward without a
+World, and `map_world` checks the World's map across configures.
 The World integration tests skip when `GODOT_BIN` is missing. Set
 `FLEETSIM_SIM_DIR` when using a Godot project built outside the source checkout.
 
@@ -338,3 +344,9 @@ under `build/wheel-check`, then runs one episode from outside the checkout with
 library in `build/client`, or `FLEETSIM_LIBRARY`. The client-core parity tests
 run every scenario through `tests/binding_run.py` as well as the core and ABI
 drivers. Both need `GODOT_BIN` for World tests.
+
+`Map.load(path)` and `World.map()` copy a compiled map into Python objects.
+`python -m unittest tests.test_map_queries -v` compares the C++ binding,
+through `fleetsim_map_dump` next to the library or `FLEETSIM_MAP_DUMP`, the
+Python binding and the map JSON itself, including the World's map after each
+configure. That comparison also needs `GODOT_BIN`.

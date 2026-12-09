@@ -82,6 +82,7 @@ target_include_directories(fleetsim_ryu SYSTEM PUBLIC "${ryu_SOURCE_DIR}")
 
 add_library(fleetsim_core STATIC
   src/codec.cpp
+  src/map.cpp
   src/noise.cpp
   src/process.cpp
   src/recording.cpp
@@ -196,7 +197,9 @@ target_include_directories(fleetsim_abi_test SYSTEM PRIVATE "${nlohmann_json_SOU
 target_link_libraries(fleetsim_abi_test PRIVATE Threads::Threads)
 add_executable(fleetsim_cpp_test tests/cpp_test.cpp)
 target_link_libraries(fleetsim_cpp_test PRIVATE Threads::Threads)
-foreach(target IN ITEMS fleetsim_abi_run fleetsim_abi_test fleetsim_cpp_test)
+add_executable(fleetsim_map_dump tests/map_dump.cpp)
+target_include_directories(fleetsim_map_dump SYSTEM PRIVATE "${nlohmann_json_SOURCE_DIR}/..")
+foreach(target IN ITEMS fleetsim_abi_run fleetsim_abi_test fleetsim_cpp_test fleetsim_map_dump)
   target_link_libraries(${target} PRIVATE fleetsim::fleetsim)
   set_target_properties(${target} PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   if(MSVC)
@@ -207,7 +210,9 @@ foreach(target IN ITEMS fleetsim_abi_run fleetsim_abi_test fleetsim_cpp_test)
 endforeach()
 add_executable(fleetsim_c_test tests/c_smoke.c)
 add_executable(fleetsim_struct_sizes tests/struct_sizes.c)
-foreach(target IN ITEMS fleetsim_c_test fleetsim_struct_sizes)
+add_executable(fleetsim_map_c_test tests/map_smoke.c)
+add_executable(fleetsim_map_world_test tests/map_world.c)
+foreach(target IN ITEMS fleetsim_c_test fleetsim_struct_sizes fleetsim_map_c_test fleetsim_map_world_test)
   target_link_libraries(${target} PRIVATE fleetsim::fleetsim)
   set_target_properties(${target} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   if(MSVC)
@@ -219,12 +224,16 @@ endforeach()
 include(tests/ward-fixture.cmake)
 set(test_spec "${CMAKE_CURRENT_SOURCE_DIR}/../sim/generated/robots/a100.json")
 set(test_noise "${CMAKE_CURRENT_SOURCE_DIR}/../spec/noise/a100.yaml")
-add_test(NAME abi_units COMMAND fleetsim_abi_test)
+add_test(NAME abi_units COMMAND fleetsim_abi_test "${source_ward}")
 add_test(NAME abi_c99 COMMAND fleetsim_c_test "${test_ward}" "${test_spec}" "${test_noise}"
   "${CMAKE_CURRENT_BINARY_DIR}/c-recordings")
 add_test(NAME abi_cpp_example COMMAND fleetsim_cpp_test example "${test_ward}" "${test_spec}" "${test_noise}")
 add_test(NAME abi_two_worlds COMMAND fleetsim_cpp_test threads "${test_ward}" "${test_spec}" "${test_noise}")
-set_tests_properties(abi_c99 abi_cpp_example abi_two_worlds PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
+add_test(NAME map_c99 COMMAND fleetsim_map_c_test "${source_ward}" "${ward_id}" ${ward_point_count}
+  ${ward_door_count} ${ward_zone_count} ${ward_primitive_count})
+add_test(NAME map_world COMMAND fleetsim_map_world_test "${test_ward}" "${source_ward}" "${other_frame_ward}"
+  "${test_spec}")
+set_tests_properties(abi_c99 abi_cpp_example abi_two_worlds map_world PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 150)
 add_test(NAME abi_installed_consumer COMMAND "${CMAKE_COMMAND}"
   "-DBUILD=${CMAKE_CURRENT_BINARY_DIR}" "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/consumer"
   "-DGENERATOR=${CMAKE_GENERATOR}" "-DCC=${CMAKE_C_COMPILER}" "-DCXX=${CMAKE_CXX_COMPILER}"

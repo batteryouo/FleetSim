@@ -1,4 +1,5 @@
 """Tests the Python binding in python/fleetsim against the library built in build/client."""
+import dataclasses
 import gc
 import hashlib
 import json
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 import weakref
 from concurrent.futures import ThreadPoolExecutor
+from unittest import mock
 
 import numpy as np
 import psutil
@@ -93,6 +95,35 @@ class LibraryTests(unittest.TestCase):
       fleetsim.Config(5)
     with self.assertRaises(TypeError):
       fleetsim.Config.from_files(GENERATED / "test_room.json", SPEC, None, "r")
+  def test_maps_copy_their_values_and_raise_key_errors(self):
+    path = GENERATED / "synthetic_ward.json"
+    ward = load_json(path)
+    with mock.patch.object(_library.lib, "fsim_map_free", wraps=_library.lib.fsim_map_free) as free:
+      loaded = fleetsim.Map.load(path)
+    free.assert_called_once()
+    groups = {"point": loaded.points, "door": loaded.doors, "zone": loaded.zones}
+    self.assertEqual({kind: len(group) for kind, group in groups.items()},
+                     {kind: sum(item["kind"] == kind for item in ward["annotations"]) for kind in groups})
+    self.assertEqual(len(loaded.primitives), len(ward["primitives"]))
+    point, door, zone = loaded.points["nurse_station"], loaded.doors[DOOR], loaded.zones["spawn"]
+    self.assertEqual((point.room, point.size, point.yaw, point.width, point.has_motion), (None,) * 5)
+    self.assertEqual((door.label, door.size, door.has_motion), (None, None, False))
+    self.assertEqual((zone.room, zone.width, zone.nav_point, zone.has_motion), (None,) * 4)
+    self.assertEqual((point.center, point.nav_point), ((1.0, 0.0), (1.0, 0.0)))
+    wall, rail = loaded.primitives[0], loaded.find_primitive("rail_part0")
+    self.assertEqual((wall.kind, wall.lidar_transparent, rail.kind), (None, False, "static"))
+    for find, key in ((loaded.find, "missing"), (loaded.find, "rail_part0"), (loaded.find_primitive, "spawn")):
+      with self.assertRaises(KeyError):
+        find(key)
+    with self.assertRaises(dataclasses.FrozenInstanceError):
+      point.label = "changed"
+    with self.assertRaises(dataclasses.FrozenInstanceError):
+      rail.kind = "movable"
+    with self.assertRaises(fleetsim.Error) as caught:
+      fleetsim.Map.load(ROOT / "missing.json")
+    self.assertEqual(caught.exception.name, "io")
+    with self.assertRaises(ValueError):
+      fleetsim.Map.load(str(path) + "\0.json")
 
 class WorldTests(unittest.TestCase):
   def setUp(self):
@@ -226,6 +257,33 @@ class WorldTests(unittest.TestCase):
       world.step({"z": (0, 0)})
     with self.assertRaises(KeyError):
       later.robot("missing")
+  def test_world_map_follows_successful_configures(self):
+    world = self.launch()
+    with self.assertRaises(fleetsim.Error) as caught:
+      world.map()
+    self.assertEqual(caught.exception.name, "invalid_state")
+    ward, motion = GENERATED / "synthetic_ward.json", self.ward_with_motion()
+    world.configure(fleetsim.Config.from_files(motion, SPEC, None, ["r"]))
+    first, loaded = world.map(), fleetsim.Map.load(motion)
+    self.assertEqual((first.id, first.annotations, first.primitives),
+                     (loaded.id, loaded.annotations, loaded.primitives))
+    self.assertEqual([door.id for door in first.doors.values() if door.has_motion], [DOOR])
+    world.configure(fleetsim.Config.from_files(ward, SPEC, None, ["r"]))
+    self.assertFalse(world.map().doors[DOOR].has_motion)
+    self.assertTrue(first.doors[DOOR].has_motion)
+    other_frame = load_json(ward)
+    other_frame["frame"] = "godot"
+    path = self.folder / "godot_frame.json"
+    path.write_text(json.dumps(other_frame), encoding="utf-8")
+    with self.assertRaises(fleetsim.Error) as caught:
+      world.configure(fleetsim.Config.from_files(path, SPEC, None, ["r"]))
+    self.assertEqual(caught.exception.name, "invalid_argument")
+    self.assertEqual(world.map().annotations, fleetsim.Map.load(ward).annotations)
+    world.close()
+    with self.assertRaises(fleetsim.Error) as caught:
+      world.map()
+    self.assertEqual(caught.exception.name, "io")
+    self.assertTrue(first.doors[DOOR].has_motion)
   def test_recording_continues_after_the_recorder_object_is_collected(self):
     world = self.launch()
     recorder = fleetsim.Recorder(self.folder / "episodes")

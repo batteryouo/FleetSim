@@ -346,17 +346,83 @@ void        fsim_observation_free(fsim_observation* observation);
 ### Map queries
 
 ```c
-fsim_status fsim_map_load(const char* path, fsim_map** map_out);
-fsim_status fsim_world_map(const fsim_world* world, const fsim_map** map_out);   /* configured map */
-size_t     fsim_map_annotation_count(const fsim_map* map, int32_t kind);       /* FSIM_POINT / FSIM_DOOR / FSIM_ZONE */
+/* Annotation kinds; FSIM_ANNOTATION_ALL selects every kind in compiled order. */
+#define FSIM_ANNOTATION_ALL   0
+#define FSIM_ANNOTATION_POINT 1
+#define FSIM_ANNOTATION_DOOR  2
+#define FSIM_ANNOTATION_ZONE  3
+#define FSIM_ANNOTATION_OTHER 4   /* a kind this library version does not know */
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  int32_t kind;
+  const char* label;              /* points and zones; NULL otherwise */
+  const char* room;               /* doors; NULL otherwise */
+  double center[2];               /* the point of a point; the center of a door or zone */
+  double size[2];                 /* zones; 0 otherwise */
+  double yaw;                     /* doors and zones; 0 otherwise */
+  double width;                   /* doors; 0 otherwise */
+  int32_t has_nav_point;          /* points and doors */
+  double nav_point[2];
+  int32_t has_motion;             /* doors with moving leaves; doors without them are always open */
+  const char* json;               /* the whole annotation as JSON, including door motion */
+} fsim_annotation_view;
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  double center[2];
+  double size[2];
+  double yaw;
+  double z_min, z_max;
+  const char* kind;               /* obstacle kind for obstacle primitives; NULL for walls */
+  int32_t lidar_transparent;
+  const char* json;               /* the whole primitive as JSON */
+} fsim_primitive_view;
+
+fsim_status fsim_map_load(const char* path, fsim_map** map_out);          /* compiled map JSON, version 1 or 2 */
+fsim_status fsim_world_map(const fsim_world* world, fsim_map** map_out);  /* map of the last successful configure */
+void        fsim_map_free(fsim_map* map);
+const char* fsim_map_id(const fsim_map* map);
+uint32_t    fsim_map_version(const fsim_map* map);
+size_t      fsim_map_annotation_count(const fsim_map* map, int32_t kind);
 fsim_status fsim_map_annotation(const fsim_map* map, int32_t kind, size_t index, fsim_annotation_view* view);
 fsim_status fsim_map_find(const fsim_map* map, const char* id, fsim_annotation_view* view);
-size_t     fsim_map_primitives(const fsim_map* map, const fsim_box_view** boxes);
+size_t      fsim_map_primitive_count(const fsim_map* map);
+fsim_status fsim_map_primitive(const fsim_map* map, size_t index, fsim_primitive_view* view);
+fsim_status fsim_map_find_primitive(const fsim_map* map, const char* id, fsim_primitive_view* view);
 ```
 
 Map queries read the compiled map on the client side and need no protocol
 change. They report geometry and labels only. Meaning such as "pickup point" or
 "room" belongs to consumers.
+
+- **Format**: the compiled map contract in `docs/map-spec.md`, version 1 or 2,
+  frame `rep103`, metres and radians. `fsim_map_load` checks the version, the
+  frame and the fields the accessors read. It fails with `FSIM_IO` for an
+  unreadable file and `FSIM_INVALID_ARGUMENT` for malformed content. A string
+  that a view returns as a C string (an ID, `label`, `room` or primitive
+  `kind`) must not contain a NUL character, so that it is returned whole. The
+  loader does not repeat the compiler's full validation; the World still
+  validates the map on configure. If a configured map fails these checks,
+  `fsim_world_map` gives the same error and configure is not affected.
+- **Order**: annotations and primitives keep compiled order, which is also the
+  order of the `doors` observation. An index for one kind counts only that kind.
+- **Unknown kinds**: an annotation of a kind this version does not know is kept
+  with `FSIM_ANNOTATION_OTHER`; only `json` describes it. Unknown fields of known
+  kinds appear only in `json`. Maps from newer compilers therefore still load.
+- **Lookup**: `fsim_map_find` searches annotation IDs and
+  `fsim_map_find_primitive` primitive IDs, such as the `other` of a collision
+  with the map. An ID that is not present gives `FSIM_INVALID_ARGUMENT`.
+- **Ownership**: `fsim_world_map` returns a new handle that the caller frees; it
+  does not depend on the World and stays valid after a later configure or after
+  the World is freed. Before the first successful configure it gives
+  `FSIM_INVALID_STATE`. A map handle is immutable, so several threads may read
+  the same handle at once; this is the one exception to the thread rule in
+  Conventions.
+- `fsim_map_id`, `fsim_map_version` and the counts are plain accessors. An
+  unknown kind value gives count 0 and sets the last error.
 
 ### Recording
 
@@ -428,6 +494,10 @@ fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
 
 - Handles are RAII and move-only. `Config` holds JSON text and offers `merge`.
 - Errors throw `fleetsim::Error` carrying the `fsim_status` code and message.
+- `Map::load(path)` and `world.map()` return a `Map` with `id()`, `version()`,
+  `annotation_count(kind)`, `annotation(kind, index)`, `find(id)`,
+  `primitive_count()`, `primitive(index)` and `find_primitive(id)`. Annotation
+  and primitive views borrow from the map and must not outlive it.
 - `fleetsim::Span` is a minimal read-only view (`data`, `size`, iteration,
   indexing), because `std::span` needs C++20. Views and `std::string_view`
   values borrow from the observation and must not outlive it or its reuse.
@@ -488,6 +558,16 @@ with fleetsim.World.launch() as world:
   `world.attach_recorder(recorder)` before configure, `recorder.mark(label,
   robot=None, **data)`, `recorder.error` (`None` or the first failure as a
   `fleetsim.Error`) and `recorder.close()`.
+- **Maps**: `Map.load(path)` and `world.map()` return a `Map` with `id`,
+  `version`, `annotations` (a tuple in compiled order), `points`, `doors` and
+  `zones` (dicts keyed by ID in compiled order), `primitives`, `find(id)` and
+  `find_primitive(id)`; the two finders raise `KeyError` for an unknown ID. An
+  annotation has `id`, `kind` (`"point"`, `"door"`, `"zone"` or the unknown kind's
+  name), `label`, `room`, `center`, `size`, `yaw`, `width`, `nav_point` (`None`
+  for zones), `has_motion` and `data`, the whole annotation as a dict; fields that
+  do not apply to the kind are `None`. A primitive has `id`, `center`, `size`,
+  `yaw`, `z_min`, `z_max`, `kind`, `lidar_transparent` and `data`. All values are
+  copied, so a `Map` holds no native handle after it is built.
 - **Errors**: a status other than `FSIM_OK` raises `fleetsim.Error`, a
   `RuntimeError` with `code` (the `fsim_status` value), `name` and the message
   from `fsim_last_error`. A value that Python cannot convert, such as a pose of
@@ -571,6 +651,6 @@ model; none is part of 0.1.
 | 2 | Noise and recording in the client core | Recording files identical to `env/`; sensed values as in Determinism; the replay viewer loads them | Done |
 | 3 | C ABI and C++ header | A C program runs an episode | Done |
 | 4 | Python binding | Parity tests against `env.World` pass | Done |
-| 5 | Map queries | Points, doors and zones of the synthetic map are listed | |
+| 5 | Map queries | Points, doors and zones of the synthetic map are listed | Done |
 
 The client core build and parity tests are described in `docs/native-build.md`.

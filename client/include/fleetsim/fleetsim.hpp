@@ -5,6 +5,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -26,6 +27,15 @@ private:
 namespace detail {
 inline void check(fsim_status status) {
   if (status != FSIM_OK) throw Error(status, fsim_last_error());
+}
+inline std::optional<std::string_view> optional_text(const char* value) noexcept {
+  if (!value) return std::nullopt;
+  return std::string_view(value);
+}
+inline std::array<double, 2> pair(const double (&value)[2]) noexcept { return {value[0], value[1]}; }
+// The C call would see an ID cut at its first NUL and could match another item.
+inline void check_id(const std::string& id) {
+  if (id.find('\0') != std::string::npos) throw Error(FSIM_INVALID_ARGUMENT, "IDs must not contain NUL characters");
 }
 }  // namespace detail
 
@@ -225,6 +235,106 @@ private:
   std::unique_ptr<fsim_observation, decltype(&fsim_observation_free)> value_{nullptr, fsim_observation_free};
 };
 
+enum class AnnotationKind : int32_t {
+  all = FSIM_ANNOTATION_ALL,
+  point = FSIM_ANNOTATION_POINT,
+  door = FSIM_ANNOTATION_DOOR,
+  zone = FSIM_ANNOTATION_ZONE,
+  other = FSIM_ANNOTATION_OTHER
+};
+
+// Annotation and primitive views borrow from their Map. As in the C views, strings that do not apply
+// to a kind are empty optionals and numbers are 0.
+class Annotation {
+public:
+  std::string_view id() const noexcept { return value_.id; }
+  AnnotationKind kind() const noexcept { return static_cast<AnnotationKind>(value_.kind); }
+  std::optional<std::string_view> label() const noexcept { return detail::optional_text(value_.label); }
+  std::optional<std::string_view> room() const noexcept { return detail::optional_text(value_.room); }
+  std::array<double, 2> center() const noexcept { return detail::pair(value_.center); }
+  std::array<double, 2> size() const noexcept { return detail::pair(value_.size); }
+  double yaw() const noexcept { return value_.yaw; }
+  double width() const noexcept { return value_.width; }
+  bool has_nav_point() const noexcept { return value_.has_nav_point; }
+  std::array<double, 2> nav_point() const noexcept { return detail::pair(value_.nav_point); }
+  bool has_motion() const noexcept { return value_.has_motion; }
+  std::string_view json() const noexcept { return value_.json; }
+
+private:
+  friend class Map;
+  explicit Annotation(fsim_annotation_view value) : value_(value) {}
+  fsim_annotation_view value_;
+};
+
+class Primitive {
+public:
+  std::string_view id() const noexcept { return value_.id; }
+  std::array<double, 2> center() const noexcept { return detail::pair(value_.center); }
+  std::array<double, 2> size() const noexcept { return detail::pair(value_.size); }
+  double yaw() const noexcept { return value_.yaw; }
+  double z_min() const noexcept { return value_.z_min; }
+  double z_max() const noexcept { return value_.z_max; }
+  std::optional<std::string_view> kind() const noexcept { return detail::optional_text(value_.kind); }
+  bool lidar_transparent() const noexcept { return value_.lidar_transparent; }
+  std::string_view json() const noexcept { return value_.json; }
+
+private:
+  friend class Map;
+  explicit Primitive(fsim_primitive_view value) : value_(value) {}
+  fsim_primitive_view value_;
+};
+
+// A compiled map; it does not depend on the World it came from.
+class Map {
+public:
+  static Map load(const std::filesystem::path& path) {
+    fsim_map* handle = nullptr;
+    detail::check(fsim_map_load(path.u8string().c_str(), &handle));
+    return Map(handle);
+  }
+  std::string_view id() const {
+    const char* result = fsim_map_id(value_.get());
+    if (!result) detail::check(FSIM_NULL_ARGUMENT);
+    return result;
+  }
+  uint32_t version() const noexcept { return fsim_map_version(value_.get()); }
+  size_t annotation_count(AnnotationKind kind = AnnotationKind::all) const noexcept {
+    return fsim_map_annotation_count(value_.get(), static_cast<int32_t>(kind));
+  }
+  Annotation annotation(AnnotationKind kind, size_t index) const {
+    fsim_annotation_view view{};
+    view.struct_size = sizeof(view);
+    detail::check(fsim_map_annotation(value_.get(), static_cast<int32_t>(kind), index, &view));
+    return Annotation(view);
+  }
+  Annotation find(const std::string& id) const {
+    detail::check_id(id);
+    fsim_annotation_view view{};
+    view.struct_size = sizeof(view);
+    detail::check(fsim_map_find(value_.get(), id.c_str(), &view));
+    return Annotation(view);
+  }
+  size_t primitive_count() const noexcept { return fsim_map_primitive_count(value_.get()); }
+  Primitive primitive(size_t index) const {
+    fsim_primitive_view view{};
+    view.struct_size = sizeof(view);
+    detail::check(fsim_map_primitive(value_.get(), index, &view));
+    return Primitive(view);
+  }
+  Primitive find_primitive(const std::string& id) const {
+    detail::check_id(id);
+    fsim_primitive_view view{};
+    view.struct_size = sizeof(view);
+    detail::check(fsim_map_find_primitive(value_.get(), id.c_str(), &view));
+    return Primitive(view);
+  }
+
+private:
+  friend class World;
+  explicit Map(fsim_map* handle) : value_(handle, fsim_map_free) {}
+  std::unique_ptr<fsim_map, decltype(&fsim_map_free)> value_;
+};
+
 class Recorder {
 public:
   static Recorder open(const std::filesystem::path& directory, const fsim_recorder_options* options = nullptr) {
@@ -285,6 +395,12 @@ public:
 
   void attach_recorder(const Recorder& recorder) {
     detail::check(fsim_world_attach_recorder(value_.get(), recorder.value_.get()));
+  }
+  // The map of the last successful configure.
+  Map map() const {
+    fsim_map* handle = nullptr;
+    detail::check(fsim_world_map(value_.get(), &handle));
+    return Map(handle);
   }
   void close() { detail::check(fsim_world_close(value_.get())); }
 

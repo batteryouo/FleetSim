@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -123,6 +124,62 @@ struct LaunchOptions {
 Result config_from_files(const std::filesystem::path& map, const std::filesystem::path& robot_spec,
                          const std::filesystem::path& noise, Json& config);
 
+enum class AnnotationKind { point = 1, door, zone, other };
+
+// Typed fields that do not apply to the kind stay empty or zero; `json` holds the whole item.
+struct Annotation {
+  std::string id;
+  AnnotationKind kind = AnnotationKind::other;
+  std::optional<std::string> label;
+  std::optional<std::string> room;
+  std::array<double, 2> center{};
+  std::array<double, 2> size{};
+  double yaw = 0;
+  double width = 0;
+  bool has_nav_point = false;
+  std::array<double, 2> nav_point{};
+  bool has_motion = false;
+  std::string json;
+};
+
+struct Primitive {
+  std::string id;
+  std::array<double, 2> center{};
+  std::array<double, 2> size{};
+  double yaw = 0;
+  double z_min = 0;
+  double z_max = 0;
+  std::optional<std::string> kind;
+  bool lidar_transparent = false;
+  std::string json;
+};
+
+// A compiled map in REP-103 metres and radians. It is immutable, so several threads may read it at once.
+class Map {
+public:
+  static Result load(const std::filesystem::path& path, std::shared_ptr<const Map>& out);
+  static Result build(const Json& map, std::shared_ptr<const Map>& out);
+
+  const std::string& id() const noexcept { return id_; }
+  uint32_t version() const noexcept { return version_; }
+  const std::vector<Annotation>& annotations() const noexcept { return annotations_; }
+  // Indices into annotations() of one kind, in compiled order.
+  const std::vector<size_t>& indices(AnnotationKind kind) const noexcept;
+  const std::vector<Primitive>& primitives() const noexcept { return primitives_; }
+  const Annotation* find(std::string_view id) const noexcept;
+  const Primitive* find_primitive(std::string_view id) const noexcept;
+
+private:
+  Map() = default;
+  std::string id_;
+  uint32_t version_ = 0;
+  std::vector<Annotation> annotations_;
+  std::array<std::vector<size_t>, 4> kinds_;
+  std::vector<Primitive> primitives_;
+  std::map<std::string, size_t, std::less<>> annotation_ids_;
+  std::map<std::string, size_t, std::less<>> primitive_ids_;
+};
+
 enum class RecordingKeep { all, incidents };
 
 struct RecorderOptions {
@@ -174,6 +231,8 @@ public:
   Result step(const std::vector<double>& actions, const std::vector<Command>& commands,
               Observation& out);
   Result attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder);
+  // The map of the last successful configure, built on the first request after it.
+  Result map(std::shared_ptr<const Map>& out) const;
   Result close();
   bool connected() const noexcept;
   size_t robot_count() const noexcept;

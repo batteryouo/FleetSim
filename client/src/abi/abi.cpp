@@ -134,6 +134,67 @@ fsim_status view_at(const fsim_observation* obs, size_t index, View* out, Read r
   });
 }
 
+bool known_kind(int32_t kind) noexcept {
+  return kind >= FSIM_ANNOTATION_ALL && kind <= FSIM_ANNOTATION_OTHER;
+}
+
+template <typename Return, typename Read>
+Return plain_map(const fsim_map* map, Read read) noexcept {
+  if (!map) {
+    missing("Map is NULL");
+    return Return{};
+  }
+  return read(*map->value);
+}
+
+void fill(const core::Annotation& item, fsim_annotation_view& view) noexcept {
+  view.id = item.id.c_str();
+  view.kind = static_cast<int32_t>(item.kind);
+  view.label = item.label ? item.label->c_str() : nullptr;
+  view.room = item.room ? item.room->c_str() : nullptr;
+  std::copy(item.center.begin(), item.center.end(), view.center);
+  std::copy(item.size.begin(), item.size.end(), view.size);
+  view.yaw = item.yaw;
+  view.width = item.width;
+  view.has_nav_point = item.has_nav_point;
+  std::copy(item.nav_point.begin(), item.nav_point.end(), view.nav_point);
+  view.has_motion = item.has_motion;
+  view.json = item.json.c_str();
+}
+
+void fill(const core::Primitive& item, fsim_primitive_view& view) noexcept {
+  view.id = item.id.c_str();
+  std::copy(item.center.begin(), item.center.end(), view.center);
+  std::copy(item.size.begin(), item.size.end(), view.size);
+  view.yaw = item.yaw;
+  view.z_min = item.z_min;
+  view.z_max = item.z_max;
+  view.kind = item.kind ? item.kind->c_str() : nullptr;
+  view.lidar_transparent = item.lidar_transparent;
+  view.json = item.json.c_str();
+}
+
+// `select` runs after the handle and view checks. It returns the item, or NULL after it sets the
+// error text of an FSIM_INVALID_ARGUMENT failure.
+template <typename View, typename Select>
+fsim_status map_view(const fsim_map* map, View* out, Select select) noexcept {
+  return guarded([&]() -> fsim_status {
+    if (!map || !out) return missing("Map or view is NULL");
+    if (!size_ok(out)) return invalid("Map view struct_size is too small");
+    const auto* item = select(*map->value);
+    if (!item) return FSIM_INVALID_ARGUMENT;
+    View view{};
+    view.struct_size = out->struct_size;
+    fill(*item, view);
+    *out = view;
+    return FSIM_OK;
+  });
+}
+
+static_assert(static_cast<int>(core::AnnotationKind::point) == FSIM_ANNOTATION_POINT &&
+  static_cast<int>(core::AnnotationKind::door) == FSIM_ANNOTATION_DOOR &&
+  static_cast<int>(core::AnnotationKind::zone) == FSIM_ANNOTATION_ZONE &&
+  static_cast<int>(core::AnnotationKind::other) == FSIM_ANNOTATION_OTHER);
 static_assert(static_cast<int>(core::Status::ok) == FSIM_OK &&
   static_cast<int>(core::Status::invalid_argument) == FSIM_INVALID_ARGUMENT &&
   static_cast<int>(core::Status::invalid_state) == FSIM_INVALID_STATE &&
@@ -399,6 +460,94 @@ const char* fsim_observation_pedestrian_id(const fsim_observation* obs, size_t i
 }
 
 void fsim_observation_free(fsim_observation* obs) { delete obs; }
+
+fsim_status fsim_map_load(const char* path, fsim_map** out) {
+  return guarded([&]() -> fsim_status {
+    if (!path || !out) return missing("Map path or output is NULL");
+    auto handle = std::make_unique<fsim_map>();
+    if (auto result = core::Map::load(std::filesystem::u8path(path), handle->value); !result) return finish(result);
+    *out = handle.release();
+    return FSIM_OK;
+  });
+}
+
+fsim_status fsim_world_map(const fsim_world* world, fsim_map** out) {
+  return guarded([&]() -> fsim_status {
+    if (!world || !out) return missing("World or map output is NULL");
+    auto handle = std::make_unique<fsim_map>();
+    if (auto result = world->value->map(handle->value); !result) return finish(result);
+    *out = handle.release();
+    return FSIM_OK;
+  });
+}
+
+void fsim_map_free(fsim_map* map) { delete map; }
+
+const char* fsim_map_id(const fsim_map* map) {
+  return plain_map<const char*>(map, [](const core::Map& value) { return value.id().c_str(); });
+}
+
+uint32_t fsim_map_version(const fsim_map* map) {
+  return plain_map<uint32_t>(map, [](const core::Map& value) { return value.version(); });
+}
+
+size_t fsim_map_annotation_count(const fsim_map* map, int32_t kind) {
+  return plain_map<size_t>(map, [&](const core::Map& value) -> size_t {
+    if (!known_kind(kind)) {
+      invalid("Unknown annotation kind");
+      return 0;
+    }
+    return kind == FSIM_ANNOTATION_ALL ? value.annotations().size() :
+      value.indices(static_cast<core::AnnotationKind>(kind)).size();
+  });
+}
+
+fsim_status fsim_map_annotation(const fsim_map* map, int32_t kind, size_t index, fsim_annotation_view* out) {
+  return map_view(map, out, [&](const core::Map& value) -> const core::Annotation* {
+    if (!known_kind(kind)) {
+      invalid("Unknown annotation kind");
+      return nullptr;
+    }
+    const auto& all = value.annotations();
+    if (kind == FSIM_ANNOTATION_ALL && index < all.size()) return &all[index];
+    if (kind != FSIM_ANNOTATION_ALL) {
+      const auto& indices = value.indices(static_cast<core::AnnotationKind>(kind));
+      if (index < indices.size()) return &all[indices[index]];
+    }
+    invalid("Annotation index is out of range");
+    return nullptr;
+  });
+}
+
+fsim_status fsim_map_find(const fsim_map* map, const char* id, fsim_annotation_view* out) {
+  if (!id) return missing("Annotation ID is NULL");
+  return map_view(map, out, [&](const core::Map& value) {
+    const auto* item = value.find(id);
+    if (!item) fail(FSIM_INVALID_ARGUMENT, std::string("Unknown annotation ID: ") + id);
+    return item;
+  });
+}
+
+size_t fsim_map_primitive_count(const fsim_map* map) {
+  return plain_map<size_t>(map, [](const core::Map& value) { return value.primitives().size(); });
+}
+
+fsim_status fsim_map_primitive(const fsim_map* map, size_t index, fsim_primitive_view* out) {
+  return map_view(map, out, [&](const core::Map& value) -> const core::Primitive* {
+    if (index < value.primitives().size()) return &value.primitives()[index];
+    invalid("Primitive index is out of range");
+    return nullptr;
+  });
+}
+
+fsim_status fsim_map_find_primitive(const fsim_map* map, const char* id, fsim_primitive_view* out) {
+  if (!id) return missing("Primitive ID is NULL");
+  return map_view(map, out, [&](const core::Map& value) {
+    const auto* item = value.find_primitive(id);
+    if (!item) fail(FSIM_INVALID_ARGUMENT, std::string("Unknown primitive ID: ") + id);
+    return item;
+  });
+}
 
 fsim_status fsim_recorder_open(const char* directory, const fsim_recorder_options* options,
                                fsim_recorder** out) {

@@ -10,6 +10,7 @@ import numpy as np
 from fleetsim._library import (DOOR_CLOSE, DOOR_OPEN, TARGET_DOOR, Command, Error, LaunchOptions, ResetOptions,
                                add_note, check, lib, text)
 from fleetsim.config import Config
+from fleetsim.maps import Map
 from fleetsim.observation import Observation
 from fleetsim.recording import Recorder
 
@@ -113,6 +114,11 @@ class World:
   def attach_recorder(self, recorder: Recorder) -> None:
     """Records every later episode; attach before configure."""
     check(lib.fsim_world_attach_recorder(self._handle, recorder._handle))
+  def map(self) -> Map:
+    """The map of the last successful configure; raises an invalid_state Error before the first one."""
+    handle = C.c_void_p()
+    check(lib.fsim_world_map(self._handle, C.byref(handle)))
+    return Map(handle.value)
   def reset(self, seed: int, poses, doors: Mapping | None = None, obstacles: Mapping | None = None) -> Observation:
     """Starts an episode. `poses` covers every configured robot, as a sequence in configured order, an
     (n, 3) array or a dict keyed by robot ID. `doors` maps door IDs to "open" or "closed"; `obstacles` maps

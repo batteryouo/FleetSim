@@ -47,6 +47,9 @@ struct World::Impl {
   bool mask_pedestrians = false;
   bool mask_obstacles = false;
   bool closed = false;
+  // The map JSON of the last successful configure until the first map request builds `map` from it.
+  std::optional<Json> map_source;
+  std::shared_ptr<const Map> map;
 
   void detach_recorder() noexcept {
     recorder->release();
@@ -228,6 +231,8 @@ Result World::configure(const Json& config) {
     const Json canonical = impl_->noise ? impl_->noise->spec() : Json(nullptr);
     impl_->recorder->configure(message, canonical);
   }
+  impl_->map_source = std::move(message["map"]);
+  impl_->map.reset();
   return {};
 }
 
@@ -311,6 +316,17 @@ Result World::attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder) 
     return {Status::invalid_state, "The World or recorder is already attached"};
   }
   impl_->recorder = recorder;
+  return {};
+}
+
+Result World::map(std::shared_ptr<const Map>& out) const {
+  if (!impl_->transport.open()) return {Status::io, "The transport is closed"};
+  if (!impl_->map) {
+    if (!impl_->map_source) return {Status::invalid_state, "Configure the World before reading its map"};
+    if (auto result = Map::build(*impl_->map_source, impl_->map); !result) return result;
+    impl_->map_source.reset();
+  }
+  out = impl_->map;
   return {};
 }
 

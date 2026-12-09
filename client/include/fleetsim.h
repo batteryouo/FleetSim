@@ -22,6 +22,7 @@ extern "C" {
 
 typedef struct fsim_world fsim_world;
 typedef struct fsim_observation fsim_observation;
+typedef struct fsim_map fsim_map;
 typedef struct fsim_recorder fsim_recorder;
 
 typedef int32_t fsim_status;
@@ -173,6 +174,59 @@ FSIM_API size_t fsim_observation_pedestrians(const fsim_observation* observation
                                             const double** legs);
 FSIM_API const char* fsim_observation_pedestrian_id(const fsim_observation* observation, size_t index);
 FSIM_API void fsim_observation_free(fsim_observation* observation); /* Accepts NULL. */
+
+/* Annotation kinds; FSIM_ANNOTATION_ALL selects every kind in compiled order. */
+#define FSIM_ANNOTATION_ALL 0
+#define FSIM_ANNOTATION_POINT 1
+#define FSIM_ANNOTATION_DOOR 2
+#define FSIM_ANNOTATION_ZONE 3
+#define FSIM_ANNOTATION_OTHER 4 /* A kind this library version does not know. */
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  int32_t kind;
+  const char* label;              /* Points and zones; NULL otherwise. */
+  const char* room;               /* Doors; NULL otherwise. */
+  double center[2];               /* The point of a point; the center of a door or zone. */
+  double size[2];                 /* Zones; 0 otherwise. */
+  double yaw;                     /* Doors and zones; 0 otherwise. */
+  double width;                   /* Doors; 0 otherwise. */
+  int32_t has_nav_point;          /* Points and doors. */
+  double nav_point[2];
+  int32_t has_motion;             /* Doors with moving leaves; doors without them are always open. */
+  const char* json;               /* The whole annotation as JSON, including door motion. */
+} fsim_annotation_view;
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  double center[2];
+  double size[2];
+  double yaw;
+  double z_min, z_max;
+  const char* kind;               /* Obstacle kind for obstacle primitives; NULL for walls. */
+  int32_t lidar_transparent;
+  const char* json;               /* The whole primitive as JSON. */
+} fsim_primitive_view;
+
+/* Compiled map JSON, version 1 or 2, in REP-103 metres and radians. A map handle is immutable and
+   may be read from several threads at once. Views and their strings borrow from it until it is freed. */
+FSIM_API fsim_status fsim_map_load(const char* path, fsim_map** map_out);
+/* A new owned handle for the map of the last successful configure. It stays valid after a later
+   configure and after the World is freed. */
+FSIM_API fsim_status fsim_world_map(const fsim_world* world, fsim_map** map_out);
+FSIM_API void fsim_map_free(fsim_map* map); /* Accepts NULL. */
+FSIM_API const char* fsim_map_id(const fsim_map* map);
+FSIM_API uint32_t fsim_map_version(const fsim_map* map);
+/* Indices count only the selected kind. Unknown IDs give FSIM_INVALID_ARGUMENT. */
+FSIM_API size_t fsim_map_annotation_count(const fsim_map* map, int32_t kind);
+FSIM_API fsim_status fsim_map_annotation(const fsim_map* map, int32_t kind, size_t index,
+                                        fsim_annotation_view* view);
+FSIM_API fsim_status fsim_map_find(const fsim_map* map, const char* id, fsim_annotation_view* view);
+FSIM_API size_t fsim_map_primitive_count(const fsim_map* map);
+FSIM_API fsim_status fsim_map_primitive(const fsim_map* map, size_t index, fsim_primitive_view* view);
+FSIM_API fsim_status fsim_map_find_primitive(const fsim_map* map, const char* id, fsim_primitive_view* view);
 
 typedef struct {
   uint32_t struct_size;

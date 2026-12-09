@@ -13,6 +13,10 @@ struct fsim_recorder {
   std::shared_ptr<fleetsim::core::EpisodeRecorder> value;
 };
 
+struct fsim_map {
+  std::shared_ptr<const fleetsim::core::Map> value;
+};
+
 struct ObservationSlot {
   struct Event {
     std::string type, robot, with, other, json;
