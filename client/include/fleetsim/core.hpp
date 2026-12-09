@@ -56,6 +56,10 @@ struct RobotObservation {
   bool active;
   bool terminated_this_step;
   Scan scan;
+  bool has_sensed = false;
+  Scan sensed_scan{};
+  std::array<double, 3> sensed_pose{};
+  std::array<double, 2> sensed_velocity{};
 };
 
 struct PedestrianObservation {
@@ -119,6 +123,38 @@ struct LaunchOptions {
 Result config_from_files(const std::filesystem::path& map, const std::filesystem::path& robot_spec,
                          const std::filesystem::path& noise, Json& config);
 
+enum class RecordingKeep { all, incidents };
+
+struct RecorderOptions {
+  RecordingKeep keep = RecordingKeep::all;
+  bool include_scans = false;
+};
+
+class EpisodeRecorder {
+public:
+  static Result open(const std::filesystem::path& directory, const RecorderOptions& options,
+                     std::shared_ptr<EpisodeRecorder>& out);
+  ~EpisodeRecorder();
+  EpisodeRecorder(const EpisodeRecorder&) = delete;
+  EpisodeRecorder& operator=(const EpisodeRecorder&) = delete;
+
+  Result mark(std::string_view label, const std::optional<std::string>& robot,
+              const Json& data = Json::object());
+  Result close();
+
+private:
+  friend class World;
+  struct Impl;
+  explicit EpisodeRecorder(std::unique_ptr<Impl> impl);
+  bool claim();
+  void release() noexcept;
+  bool configured() const;
+  bool recording() const;
+  Result configure(const Json& request, const Json& noise);
+  Result observe(const Json& request, const Json& reply, bool reset);
+  std::unique_ptr<Impl> impl_;
+};
+
 class World {
 public:
   using RequestHook = std::function<void(std::string_view)>;
@@ -136,7 +172,8 @@ public:
                Observation& out);
   Result step(const std::vector<double>& actions, const std::vector<Command>& commands,
               Observation& out);
-  void close() noexcept;
+  Result attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder);
+  Result close();
   std::string server_log() const;
 
   // The byte view is valid only during the callback. Do not reenter the World from the callback.

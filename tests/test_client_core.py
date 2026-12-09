@@ -1,26 +1,33 @@
 """Compare the C++ client core with the Python protocol v5 reference."""
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 
 import msgpack
+import numpy as np
 import zmq
 
 from assets.doors import DoorCompiler
-from env import ProtocolError, World
+from env import ProtocolError, World, protocol
+from env.noise import load_noise
+from env.recording import EpisodeRecorder, load_episode
 from env.transport import ZmqTransport
-from env.world import WorldProcess, find_godot, load_json
+from env.world import SIM_DIR, WorldProcess, find_godot, load_json
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "sim" / "generated"
+A100_NOISE = ROOT / "spec" / "noise" / "a100.yaml"
 DRIVER = "fleetsim_core_run.exe" if os.name == "nt" else "fleetsim_core_run"
+SENSED_FIELDS = ("range", "pose_x", "pose_y", "pose_yaw", "velocity_v", "velocity_w")
 
 class Capture:
   def __init__(self, transport):
@@ -44,6 +51,11 @@ def step(*actions, doors=None):
 def reset(seed, *poses, **options):
   return dict(type="reset", seed=seed, poses=list(poses), **options)
 
+def sensed_data(sensed):
+  scan = asdict(sensed.scan)
+  scan["ranges"] = sensed.scan.ranges.astype("<f8", copy=False).tobytes()
+  return dict(scan=scan, pose=list(sensed.odometry.pose), velocity=list(sensed.odometry.velocity))
+
 def snapshot(observation, robots, previous):
   current = {}
   for key in robots:
@@ -54,6 +66,8 @@ def snapshot(observation, robots, previous):
       entry.pop("terminated")
       entry["scan"]["ranges"] = robot.scan.ranges.astype("<f8", copy=False).tobytes()
       entry.update(active=not robot.terminated, terminated_this_step=robot.terminated)
+      if robot.sensed is not None:
+        entry["sensed"] = sensed_data(robot.sensed)
       current[key] = entry
     else:
       current[key] = dict(previous[key], terminated_this_step=False)
@@ -107,14 +121,51 @@ class ClientCoreTests(unittest.TestCase):
     else:
       self.assertIs(type(actual), type(expected), location)
       self.assertEqual(expected, actual, location)
-  def run_reference(self, config, operations, godot):
-    ids = config["robots"]
+  def assert_sensed(self, expected, actual, maxima, location):
+    reference_scan, actual_scan = expected["scan"], actual["scan"]
+    self.assert_same({k: v for k, v in reference_scan.items() if k != "ranges"},
+                     {k: v for k, v in actual_scan.items() if k != "ranges"}, location)
+    pairs = [(np.frombuffer(reference_scan["ranges"], dtype="<f8"),
+              np.frombuffer(actual_scan["ranges"], dtype="<f8"))]
+    for channel in ("pose", "velocity"):
+      self.assertEqual(len(expected[channel]), len(actual[channel]), location)
+      pairs.extend((np.asarray([a]), np.asarray([b])) for a, b in zip(expected[channel], actual[channel]))
+    self.assertEqual(len(pairs), len(SENSED_FIELDS), location)
+    for field, (a, b) in zip(SENSED_FIELDS, pairs):
+      self.assertEqual(a.shape, b.shape, location)
+      finite = np.isfinite(a) & np.isfinite(b)
+      special = ~finite
+      equal = a[special] == b[special]
+      if field == "range" and not np.all(equal):
+        left, right = a[special][~equal], b[special][~equal]
+        one_sided = (np.isfinite(left) & np.isinf(right)) | (np.isinf(left) & np.isfinite(right))
+        value = np.where(np.isfinite(left), left, right)
+        sign = np.where(np.isinf(left), left, right)
+        limit = np.where(sign > 0, reference_scan["range_max"], reference_scan["range_min"])
+        self.assertTrue(np.all(one_sided & (np.abs(value - limit) <= 1e-9)), f"{location}.{field}: limits")
+        maxima["boundary"] += len(value)
+      else:
+        self.assertTrue(np.all(equal), f"{location}.{field}: nonfinite values")
+      difference = np.abs(a[finite] - b[finite])
+      if difference.size:
+        maxima[field] = max(maxima[field], float(difference.max()))
+      scale = np.maximum(np.maximum(np.abs(a[finite]), np.abs(b[finite])), 1.0)
+      self.assertTrue(np.all(difference <= 1e-12 * scale), f"{location}.{field}: {maxima[field]}")
+  def run_reference(self, config, operations, godot, recorder_options=None):
+    recorder = EpisodeRecorder(**recorder_options) if recorder_options else None
+    def configure(world, options):
+      noise = options.get("noise")
+      if isinstance(noise, str):
+        noise = load_noise(noise)
+      ids = options["robots"]
+      world.configure(load_json(options["map"]), load_json(options["robot_spec"]), ids,
+        **{key: options[key] for key in ("physics_dt", "physics_steps_per_control",
+                                         "pedestrians", "obstacles") if key in options}, noise=noise)
+      return ids
     process = WorldProcess(godot)
     transport = Capture(ZmqTransport(process.endpoint))
-    with World(transport, process) as world:
-      world.configure(load_json(config["map"]), load_json(config["robot_spec"]), ids,
-        **{key: config[key] for key in ("physics_dt", "physics_steps_per_control",
-                                       "pedestrians", "obstacles") if key in config})
+    with World(transport, process, recorder) as world:
+      ids = configure(world, config)
       previous = {}
       expected = []
       for op in operations:
@@ -123,10 +174,21 @@ class ClientCoreTests(unittest.TestCase):
             values = [float("nan") if value is None else value for value in op["poses"]]
             poses = robot_vectors(ids, values, 3)
             observation = world.reset(op["seed"], poses, op.get("doors"), op.get("obstacles"))
-          else:
+          elif op["type"] == "step":
             values = robot_vectors(ids, op["actions"], 2)
             actions = {robot: values[robot] for robot in world.active_robots}
             observation = world.step(actions, op.get("doors"))
+          elif op["type"] == "mark":
+            recorder.mark(op["label"], op.get("robot"), **op.get("data", {}))
+            observation = None
+          elif op["type"] == "configure":
+            ids = configure(world, op["config"])
+            observation = None
+          elif op["type"] == "close_recorder":
+            recorder.close()
+            observation = None
+          else:
+            raise AssertionError(op["type"])
         except ProtocolError as error:
           expected.append(dict(status=error.code, message=error.message))
         except ValueError:
@@ -134,13 +196,29 @@ class ClientCoreTests(unittest.TestCase):
         except RuntimeError:
           expected.append(dict(status="invalid_state"))
         else:
-          data = snapshot(observation, ids, previous)
-          previous = data["robots"]
-          expected.append(dict(status="ok", observation=data))
+          if observation is None:
+            expected.append(dict(status="ok"))
+          else:
+            data = snapshot(observation, ids, previous)
+            previous = data["robots"]
+            expected.append(dict(status="ok", observation=data))
       requests = list(transport.requests)
     return expected, requests
-  def compare(self, config, operations, *, connect=False):
+  def assert_recordings(self, expected, actual):
+    def files(directory):
+      return {path.relative_to(directory): path for path in directory.rglob("*") if path.is_file()}
+    left, right = files(expected), files(actual)
+    self.assertEqual(left.keys(), right.keys())
+    for name, path in left.items():
+      self.assertEqual(path.read_bytes(), right[name].read_bytes(), str(name))
+  def compare(self, config, operations, *, connect=False, record=None, compare_noise=True, maxima=None):
     godot = self.godot()
+    args = dict(config=config, operations=operations, godot=godot)
+    reference_recorder = None
+    if record is not None:
+      base = dict(keep="all", include_scans=False) | record
+      args["recorder"] = dict(base, directory=str(self.folder / "cpp"))
+      reference_recorder = dict(base, directory=str(self.folder / "python"))
     if connect:
       process = WorldProcess(godot)
       try:
@@ -149,10 +227,18 @@ class ClientCoreTests(unittest.TestCase):
       finally:
         process.stop(0)
     else:
-      actual = self.call_driver(config=config, operations=operations, godot=godot)
+      actual = self.call_driver(**args)
     self.assertEqual(actual["launch"]["status"], "ok", actual["launch"]["message"])
     self.assertEqual(actual["configure"]["status"], "ok", actual["configure"]["message"])
-    expected, requests = self.run_reference(config, operations, godot)
+    self.assertEqual(actual["close"]["status"], "ok", actual["close"]["message"])
+    if record is not None:
+      self.assertEqual(actual["recorder"]["status"], "ok", actual["recorder"]["message"])
+      again = self.call_driver(**dict(args, recorder=dict(base, directory=str(self.folder / "repeat"))))
+      self.assertEqual(msgpack.packb(actual), msgpack.packb(again), "Two independent C++ runs")
+      self.assert_recordings(self.folder / "cpp", self.folder / "repeat")
+    expected, requests = self.run_reference(config, operations, godot, reference_recorder)
+    if record is not None:
+      self.assert_recordings(self.folder / "python", self.folder / "cpp")
     self.assertEqual(len(requests), len(actual["requests"]))
     for i, (python, cpp) in enumerate(zip(requests, actual["requests"])):
       self.assertEqual(python, cpp, f"request {i}")
@@ -164,7 +250,18 @@ class ClientCoreTests(unittest.TestCase):
       if "observation" in python:
         observation = cpp["observation"]
         self.assertEqual(list(observation["robots"]), config["robots"])
-        self.assert_same(python["observation"], observation, f"operation {i}")
+        reference = python["observation"]
+        self.assertEqual(reference.keys(), observation.keys())
+        for key in reference.keys() - {"robots"}:
+          self.assert_same(reference[key], observation[key], f"operation {i}.{key}")
+        for robot_id, robot in reference["robots"].items():
+          actual_robot = observation["robots"][robot_id]
+          location = f"operation {i}.{robot_id}"
+          self.assertEqual("sensed" in robot, "sensed" in actual_robot, location)
+          self.assert_same({k: v for k, v in robot.items() if k != "sensed"},
+                           {k: v for k, v in actual_robot.items() if k != "sensed"}, location)
+          if compare_noise and "sensed" in robot:
+            self.assert_sensed(robot["sensed"], actual_robot["sensed"], maxima, location)
     return actual["operations"]
   def ward_with_motion(self):
     ward = load_json(GENERATED / "synthetic_ward.json")
@@ -244,3 +341,121 @@ class ClientCoreTests(unittest.TestCase):
       self.assertEqual(result["configure"]["status"], "ok")
       self.assertEqual([reply["status"] for reply in result["operations"]], ["timeout", "io"])
       self.assertEqual(len(result["requests"]), 2)
+  def test_a100_yaml_noise_recording_is_exact(self):
+    door = "north1_door"
+    config = self.config(self.ward_with_motion(), ["z", "a"], noise=str(A100_NOISE))
+    operations = [reset(9, 6, 0.8, math.pi / 2, 3, 0, 0, doors={door: "closed"})]
+    for i in range(50):
+      command = {door: "open"} if i == 0 else {door: "close"} if i == 24 else None
+      operations.append(step(0.0, 0.0, 0.15, -0.04, doors=command))
+    result = self.compare(config, operations, record={}, compare_noise=False)
+    self.assertTrue(all(item["status"] == "ok" for item in result))
+    states = [item["observation"]["doors"][door]["state"] for item in result]
+    self.assertIn("open", states)
+    self.assertEqual(states[-1], "closed")
+    episode = load_episode(self.folder / "cpp" / "episodes" / "000001.msgpack")
+    self.assertEqual(episode.config["noise"], load_noise(A100_NOISE))
+    self.assertIn("scan", episode.frames[0]["robots"]["z"])
+    self.assertNotIn("sensed", episode.frames[0]["robots"]["z"])
+  def test_noisy_collision_recording_and_replay(self):
+    noise = load_noise(A100_NOISE)
+    noise["lidar"].update(range_stddev=0.12, range_stddev_per_meter=0.015,
+                         resolution=0.0, dropout_probability=0.08)
+    noise["odometry"].update(translation_stddev_per_radian=0.01, rotation_stddev_per_meter=0.01)
+    config = self.config(self.ward_with_motion(), ["z", "a"], noise=noise)
+    door = "north1_door"
+    operations = [reset(2026, 6, 0.8, math.pi / 2, 3, 0, 0, doors={door: "closed"})]
+    operations += [step(1.0, 0.0, 0.22, 0.13)] * 36
+    maxima = dict.fromkeys((*SENSED_FIELDS, "boundary"), 0)
+    result = self.compare(config, operations, record={}, maxima=maxima)
+    observations = [op["observation"] for op in result]
+    collision, = [observation for observation in observations
+                  if observation["robots"]["z"]["terminated_this_step"]]
+    self.assertEqual(collision["events"][0]["other"], door)
+    self.assertFalse(observations[-1]["robots"]["z"]["active"])
+    self.assert_same(collision["robots"]["z"]["sensed"], observations[-1]["robots"]["z"]["sensed"],
+                     "Retained sensed values after termination")
+    path = self.folder / "cpp" / "episodes" / "000001.msgpack"
+    replay_maxima = dict.fromkeys((*SENSED_FIELDS, "boundary"), 0)
+    for i, (recorded, actual) in enumerate(zip(load_episode(path).sensed(), observations, strict=True)):
+      for robot, sensed in recorded.items():
+        self.assert_sensed(sensed_data(sensed), actual["robots"][robot]["sensed"], replay_maxima,
+                           f"recorded frame {i}.{robot}")
+    resimulation = subprocess.run([sys.executable, "-m", "tools.resimulate", str(path),
+                                   "--godot", self.godot()], capture_output=True, text=True, timeout=90)
+    self.assertEqual(resimulation.returncode, 0, resimulation.stdout + resimulation.stderr)
+    self.assertEqual(resimulation.stdout.strip(), "identical")
+    check = self.folder / "replay-check.json"
+    replay = subprocess.run([self.godot(), "--headless", "--path", str(SIM_DIR), "--script",
+      "res://viewer/replay.gd", "--", "--episode", str(path), "--time", "1.0", "--check", str(check)],
+      capture_output=True, text=True, timeout=90)
+    self.assertEqual(replay.returncode, 0, replay.stdout + replay.stderr)
+    self.assertTrue(load_json(check))
+    print(f"\nSensed maxima against env: {maxima}\nSensed maxima from recorded episode: {replay_maxima}")
+  def test_recording_masks_world_ground_truth(self):
+    pedestrians = dict(count=2, spawn_regions=["spawn"], goals=["north0", "utility"])
+    obstacles = dict(catalog={"crate": dict(lidar_transparent=False, parts=[
+      dict(center=[0, 0], size=[0.3, 0.3], yaw=0, z_min=0, z_max=0.5, estimated=True)])},
+      placements=[dict(type="crate", count=1, regions=["spawn"])], observe=False)
+    config = self.config(GENERATED / "synthetic_ward.json", ["r"],
+                         pedestrians=pedestrians, obstacles=obstacles)
+    operations = [reset(11, 1, 0, 0, obstacles={"crate_0": [9, -0.3, 0]})] + [step(0, 0)] * 8
+    result = self.compare(config, operations, record=dict(include_scans=True))
+    plain, _ = self.run_reference(config, operations, self.godot())
+    self.assert_same([op["observation"] for op in plain], [op["observation"] for op in result],
+                     "Recorder transparency")
+    episode = load_episode(self.folder / "cpp" / "episodes" / "000001.msgpack")
+    self.assertEqual(len(episode.frames[0]["pedestrians"]), 2)
+    self.assertIn("crate_0", episode.frames[0]["obstacles"])
+    self.assertNotIn("observe", episode.config["pedestrians"])
+    self.assertIs(episode.config["obstacles"]["observe"], False)
+  def test_incident_recording_numbering_and_mark(self):
+    config = self.config(GENERATED / "test_room.json", ["r"])
+    mark = dict(type="mark", label="D\u00e9tour \U0001f680", robot="r",
+                data=dict(nested=[{"values": [1e-5, 1e16, -0.0, True, {}, []]}], note="line\n\u00e9"))
+    operations = [reset(1, 0, 0, 0), step(0, 0), reset(2, 0, 0, 0), step(0, 0), mark,
+                  dict(type="configure", config=config)]
+    result = self.compare(config, operations, record=dict(keep="incidents"))
+    self.assertTrue(all(item["status"] == "ok" for item in result))
+    folder = self.folder / "cpp" / "episodes"
+    self.assertEqual(sorted(p.name for p in folder.iterdir()), ["000002.json", "000002.msgpack"])
+    self.compare(config, [reset(3, 0, 0, 0), mark, dict(type="close_recorder"), step(0, 0)],
+                 record=dict(keep="incidents"))
+    self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                     ["000002.json", "000002.msgpack", "000003.json", "000003.msgpack"])
+    row, = load_episode(folder / "000003.msgpack").index["events"]
+    self.assertEqual(row["detail"]["label"], mark["label"])
+  def test_null_noise_means_no_noise(self):
+    config = self.config(GENERATED / "test_room.json", ["r"], noise=None)
+    operations = [reset(5, 0, 0, 0)] + [step(0.3, 0.1)] * 5
+    result = self.compare(config, operations, record={})
+    self.assertTrue(all(item["status"] == "ok" for item in result))
+    self.assertNotIn("sensed", result[-1]["observation"]["robots"]["r"])
+  def test_invalid_noise_preserves_episode(self):
+    config = self.config(GENERATED / "test_room.json", ["r"])
+    bad = dict(config, noise={"version": 1})
+    result = self.call_driver(config=config, godot=self.godot(), operations=[
+      reset(1, 0, 0, 0), step(0, 0), dict(type="configure", config=bad), step(0, 0)])
+    self.assertEqual([op["status"] for op in result["operations"]],
+                     ["ok", "ok", "invalid_argument", "ok"])
+    self.assertEqual(result["operations"][-1]["observation"]["step"], 2)
+    self.assertEqual([protocol.decode(request)["type"] for request in result["requests"]],
+                     ["configure", "reset", "step", "step"])
+  def test_late_attachment_and_recorder_io_error_leave_world_usable(self):
+    config = self.config(GENERATED / "test_room.json", ["r"])
+    spec = load_json(config["robot_spec"])
+    original = protocol.request("configure", map=load_json(config["map"]),
+      robot_specs={spec["id"]: spec}, robots=[{"id": "r", "spec": spec["id"]}],
+      physics_dt=0.01, physics_steps_per_control=10, noise=None)
+    digest = hashlib.sha256(protocol.encode(original)).hexdigest()[:16]
+    directory = self.folder / "blocked"
+    (directory / "configs" / f"{digest}.msgpack").mkdir(parents=True)
+    result = self.call_driver(config=config, godot=self.godot(), operations=[
+      reset(1, 0, 0, 0), dict(type="attach_recorder", recorder={"directory": str(directory)}),
+      reset(2, 0, 0, 0), step(0, 0), dict(type="configure", config=config),
+      reset(3, 0, 0, 0), step(0, 0)])
+    ops = result["operations"]
+    self.assertEqual([op["status"] for op in ops], ["ok", "ok", "invalid_state", "ok", "io", "ok", "ok"])
+    self.assertEqual(ops[3]["observation"]["seed"], 1)
+    self.assertEqual(ops[-1]["observation"]["seed"], 3)
+    self.assertEqual(ops[-1]["observation"]["step"], 1)

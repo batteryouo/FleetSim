@@ -216,10 +216,13 @@ comparison; the historical 2D/Jolt selection remains in `docs/benchmark-m3.md`.
 
 `client/` builds the internal C++17 `fleetsim_core` static library separately
 from the Godot extension. Its first configure fetches SHA-256-pinned
-libzmq 4.3.5, msgpack-cxx 7.0.0 and the nlohmann/json 3.11.3 single header.
+libzmq 4.3.5, msgpack-cxx 7.0.0, the nlohmann/json 3.11.3 single header,
+yaml-cpp 0.8.0 and Ryu 2.0.
 libzmq is static, with CURVE, drafts, tests and tools disabled. MinGW also
 disables libzmq's Unix-domain IPC detection. The World endpoint uses TCP.
 msgpack-cxx is header-only without Boost. JSON objects retain their input key order.
+yaml-cpp is static and loads noise YAML. Ryu provides the shortest round-trip
+decimal digits for the Python-compatible incident index.
 
 Run the Windows build and unit tests from the checkout root. Put MinGW and
 CMake on `PATH` first.
@@ -251,6 +254,12 @@ The tests find `fleetsim_core_run` under `build/client`. Set
 Use separate build directories when generators share a checkout.
 The driver accepts a scenario JSON and an output MessagePack path. The
 optional `--requests` flag includes the encoded requests alongside results.
+Scenarios can provide a noise YAML path or inline noise object and a recorder
+directory with `keep` and `include_scans` options. CTest checks the random
+streams, lidar quantization, noise validation and recording encodings.
+Python parity compares protocol requests, ground truth and recorded files
+exactly. It applies the sensed-value comparison in [the API design](api.md#determinism)
+and verifies exact repeatability across two core runs.
 
 The launcher resolves Godot using the explicit option, `GODOT_BIN`, then
 `PATH`. It resolves the Godot project using the explicit option,
@@ -258,3 +267,7 @@ The launcher resolves Godot using the explicit option, `GODOT_BIN`, then
 `fleetsim::core::World::connect` attaches to an endpoint without starting a
 process. A request timeout closes that connection. Reuse the same
 `Observation` to retain its vector capacity across successful steps.
+Attach an `EpisodeRecorder` before configure to record the configuration for
+the next reset. The recorder expects one writer per directory. If recording
+fails with an I/O error after a successful reply, the World keeps that
+progress and detaches the recorder.

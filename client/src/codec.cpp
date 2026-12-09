@@ -141,6 +141,7 @@ uint64_t unsigned_integer(const Object& value) {
 
 double number(const Object& value) {
   switch (value.type) {
+    case type::FLOAT32:
     case type::FLOAT64: return value.via.f64;
     case type::POSITIVE_INTEGER: return static_cast<double>(unsigned_integer(value));
     case type::NEGATIVE_INTEGER: return static_cast<double>(value.via.i64);
@@ -174,11 +175,13 @@ void fill_json(const Object& value, Json& out) {
     case type::BOOLEAN: out = value.via.boolean; break;
     case type::POSITIVE_INTEGER: out = unsigned_integer(value); break;
     case type::NEGATIVE_INTEGER: out = value.via.i64; break;
+    case type::FLOAT32:
     case type::FLOAT64: out = value.via.f64; break;
     case type::STR: out = string(value); break;
     case type::BIN: {
       const auto* bytes = reinterpret_cast<const uint8_t*>(value.via.bin.ptr);
-      out = Json::binary({bytes, bytes + value.via.bin.size});
+      out = value.via.bin.size == 0 ? Json::binary({}) :
+        Json::binary({bytes, bytes + value.via.bin.size});
       break;
     }
     case type::ARRAY: {
@@ -282,6 +285,12 @@ Json request(std::string_view type_name) {
   return {{"protocol", version}, {"type", type_name}};
 }
 
+Json to_json(const msgpack::object& value) {
+  Json out;
+  fill_json(value, out);
+  return out;
+}
+
 void encode(const Json& value, msgpack::sbuffer& buffer) {
   buffer.clear();
   Packer packer(buffer);
@@ -348,6 +357,7 @@ void observation(const Object& reply, const std::vector<std::string>& robots,
       throw std::invalid_argument("Missing or out-of-order robot in World observation");
     }
     robot.id = robots[i];
+    robot.has_sensed = false;
     const auto& value = entries.ptr[index++].val;
     robot.pose = vector<3>(field(value, "pose"));
     robot.velocity = vector<2>(field(value, "velocity"));

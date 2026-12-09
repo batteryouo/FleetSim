@@ -1,5 +1,7 @@
 #include "codec.hpp"
+#include "noise.hpp"
 #include "process.hpp"
+#include "recording.hpp"
 #include "transport.hpp"
 
 #include <algorithm>
@@ -40,6 +42,15 @@ struct World::Impl {
   bool in_episode = false;
   Observation current;
   Observation pending;
+  std::optional<NoiseModel> noise;
+  std::shared_ptr<EpisodeRecorder> recorder;
+  bool mask_pedestrians = false;
+  bool mask_obstacles = false;
+
+  void detach_recorder() noexcept {
+    recorder->release();
+    recorder.reset();
+  }
 
   Result request(const Json& message, std::string_view type, msgpack::object_handle& reply) {
     try {
@@ -58,23 +69,40 @@ struct World::Impl {
   }
 
   Result observe(const Json& message, std::string_view type, uint64_t seed, Observation& out) {
+    const bool resetting = type == "reset";
+    if (resetting && recorder && !recorder->configured()) {
+      return {Status::invalid_state, "The recorder was attached after configure; configure the World again"};
+    }
     msgpack::object_handle reply;
     if (auto result = request(message, type, reply); !result) {
       return result;
     }
-    const bool resetting = type == "reset";
+    Json recorded_reply;
     try {
       wire::observation(reply.get(), robots, resetting ? nullptr : &current, pending);
       const auto step = resetting ? 0 : current.step + 1;
       if (pending.step != step || pending.seed != seed) {
         return {Status::malformed, "Unexpected seed or step in World observation"};
       }
+      if (recorder && (resetting || recorder->recording())) {
+        recorded_reply = wire::to_json(reply.get());
+      }
     } catch (const std::invalid_argument& error) {
       return {Status::malformed, error.what()};
     }
+    if (mask_pedestrians) pending.pedestrians.reset();
+    if (mask_obstacles) pending.obstacles.reset();
+    if (noise) noise->apply(resetting ? nullptr : &current, pending);
     out = pending;
     std::swap(current, pending);
     in_episode = true;
+    if (!recorded_reply.is_null()) {
+      if (auto result = recorder->observe(message, recorded_reply, resetting); !result) {
+        // A successful World reply already advanced the episode.
+        detach_recorder();
+        return result;
+      }
+    }
     return {};
   }
 };
@@ -84,13 +112,15 @@ Result config_from_files(const std::filesystem::path& map, const std::filesystem
   try {
     Json result = {{"map", load_json(map)}, {"robot_spec", load_json(robot_spec)}};
     if (!noise.empty()) {
-      result["noise"] = load_json(noise);
+      result["noise"] = load_noise_file(noise);
     }
     config = std::move(result);
     return {};
   } catch (const std::ios_base::failure& error) {
     return {Status::io, error.what()};
   } catch (const Json::exception& error) {
+    return invalid(error.what());
+  } catch (const std::invalid_argument& error) {
     return invalid(error.what());
   }
 }
@@ -99,7 +129,10 @@ World::World(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 World::~World() {
   impl_->hook = {};
-  close();
+  try {
+    close();
+  } catch (...) {
+  }
 }
 
 Result World::launch(const LaunchOptions& options, std::unique_ptr<World>& out) {
@@ -131,11 +164,9 @@ Result World::configure(const Json& config) {
   if (!impl_->transport.open()) {
     return {Status::io, "The transport is closed"};
   }
-  if (config.contains("noise")) {
-    return {Status::unsupported, "Sensor noise is unavailable in the client core"};
-  }
   auto message = wire::request("configure");
   std::vector<std::string> ids;
+  std::optional<NoiseModel> noise;
   try {
     if (!config.is_object()) {
       return invalid("Configuration must be a JSON object");
@@ -172,11 +203,17 @@ Result World::configure(const Json& config) {
         message[key] = *entry;
       }
     }
+    if (const auto spec = config.find("noise"); spec != config.end() && !spec->is_null()) {
+      noise.emplace(validate_noise(*spec), dt.get<double>() * steps.get<double>());
+    }
   } catch (const Json::exception& error) {
+    return invalid(error.what());
+  } catch (const std::invalid_argument& error) {
     return invalid(error.what());
   }
   msgpack::object_handle reply;
-  if (auto result = impl_->request(message, "configure", reply); !result) {
+  const auto sent = impl_->recorder ? recording_detail::observed_configure(message) : message;
+  if (auto result = impl_->request(sent, "configure", reply); !result) {
     return result;
   }
   try {
@@ -186,6 +223,16 @@ Result World::configure(const Json& config) {
   }
   impl_->robots = std::move(ids);
   impl_->in_episode = false;
+  impl_->noise = std::move(noise);
+  impl_->mask_pedestrians = impl_->recorder && recording_detail::hides(message, "pedestrians");
+  impl_->mask_obstacles = impl_->recorder && recording_detail::hides(message, "obstacles");
+  if (impl_->recorder) {
+    const Json canonical = impl_->noise ? impl_->noise->spec() : Json(nullptr);
+    if (auto result = impl_->recorder->configure(message, canonical); !result) {
+      impl_->detach_recorder();
+      return result;
+    }
+  }
   return {};
 }
 
@@ -262,7 +309,17 @@ Result World::step(const std::vector<double>& actions, const std::vector<Command
   return impl_->observe(message, "step", impl_->current.seed, out);
 }
 
-void World::close() noexcept {
+Result World::attach_recorder(const std::shared_ptr<EpisodeRecorder>& recorder) {
+  if (!recorder) return {Status::null_argument, "Expected a recorder"};
+  if (!impl_->transport.open()) return {Status::io, "The transport is closed"};
+  if (impl_->recorder || !recorder->claim()) {
+    return {Status::invalid_state, "The World or recorder is already attached"};
+  }
+  impl_->recorder = recorder;
+  return {};
+}
+
+Result World::close() {
   // A launched World that already exited cannot reply, so the close request is skipped.
   if (impl_->transport.open() && (!impl_->process || !impl_->process->exited())) {
     try {
@@ -276,6 +333,12 @@ void World::close() noexcept {
   if (impl_->process) {
     impl_->process->stop(impl_->stop_timeout);
   }
+  if (impl_->recorder) {
+    auto result = impl_->recorder->close();
+    impl_->detach_recorder();
+    return result;
+  }
+  return {};
 }
 
 std::string World::server_log() const {

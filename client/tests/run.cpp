@@ -27,9 +27,13 @@ Json scan_json(const Scan& scan) {
 Json observation_json(const Observation& observation) {
   Json robots = Json::object();
   for (const auto& robot : observation.robots) {
-    robots[robot.id] = {{"pose", robot.pose}, {"velocity", robot.velocity},
+    auto& row = robots[robot.id] = {{"pose", robot.pose}, {"velocity", robot.velocity},
       {"terminated_this_step", robot.terminated_this_step}, {"active", robot.active},
       {"scan", scan_json(robot.scan)}};
+    if (robot.has_sensed) {
+      row["sensed"] = {{"scan", scan_json(robot.sensed_scan)}, {"pose", robot.sensed_pose},
+        {"velocity", robot.sensed_velocity}};
+    }
   }
   Json doors = Json::object();
   for (const auto& door : observation.doors) {
@@ -115,23 +119,48 @@ Json run(const Json& scenario, const std::filesystem::path& directory, bool capt
       requests.push_back(Json::binary({bytes.begin(), bytes.end()}));
     });
   }
-  const auto& input = scenario.at("config");
-  Json config;
-  auto result = config_from_files(path(input, "map"), path(input, "robot_spec"),
-    input.contains("noise") ? path(input, "noise") : std::filesystem::path{}, config);
-  if (result) {
-    for (const char* key : {"robots", "physics_dt", "physics_steps_per_control", "pedestrians", "obstacles"}) {
-      if (input.contains(key)) {
-        config[key] = input.at(key);
-      }
+  std::shared_ptr<EpisodeRecorder> recorder;
+  const auto attach_recorder = [&](const Json& input) {
+    RecorderOptions options;
+    const auto keep = input.value("keep", std::string("all"));
+    if (keep != "all" && keep != "incidents") {
+      return Result{Status::invalid_argument, "Expected all or incidents for recorder keep"};
     }
-    result = world->configure(config);
+    options.keep = keep == "all" ? RecordingKeep::all : RecordingKeep::incidents;
+    options.include_scans = input.value("include_scans", false);
+    auto result = EpisodeRecorder::open(path(input, "directory"), options, recorder);
+    return result ? world->attach_recorder(recorder) : result;
+  };
+  if (scenario.contains("recorder")) {
+    const auto result = attach_recorder(scenario.at("recorder"));
+    output["recorder"] = result_json(result);
+    if (!result) {
+      world->set_request_hook({});
+      output["close"] = result_json(world->close());
+      return output;
+    }
   }
+  const auto configure = [&](const Json& input) {
+    Json config;
+    const bool noise_file = input.contains("noise") && input.at("noise").is_string();
+    auto result = config_from_files(path(input, "map"), path(input, "robot_spec"),
+      noise_file ? path(input, "noise") : std::filesystem::path{}, config);
+    if (result) {
+      for (const char* key : {"robots", "physics_dt", "physics_steps_per_control", "pedestrians", "obstacles"}) {
+        if (input.contains(key)) config[key] = input.at(key);
+      }
+      if (input.contains("noise") && !noise_file) config["noise"] = input.at("noise");
+      result = world->configure(config);
+    }
+    return result;
+  };
+  auto result = configure(scenario.at("config"));
   output["configure"] = result_json(result);
   Observation observation;
   if (result) {
     for (const auto& operation : scenario.at("operations")) {
-      if (operation.at("type") == "reset") {
+      const auto& type = operation.at("type");
+      if (type == "reset") {
         ResetOptions reset;
         if (operation.contains("doors")) {
           reset.doors = operation.at("doors");
@@ -141,21 +170,34 @@ Json run(const Json& scenario, const std::filesystem::path& directory, bool capt
         }
         result = world->reset(operation.at("seed").get<uint64_t>(),
           values(operation.at("poses")), reset, observation);
-      } else if (operation.at("type") == "step") {
+      } else if (type == "step") {
         result = world->step(values(operation.at("actions")),
           commands(operation.value("doors", Json::object())), observation);
+      } else if (type == "mark") {
+        std::optional<std::string> robot;
+        if (operation.contains("robot") && !operation.at("robot").is_null()) {
+          robot = operation.at("robot").get<std::string>();
+        }
+        result = recorder ? recorder->mark(operation.at("label").get<std::string>(), robot,
+          operation.value("data", Json::object())) : Result{Status::invalid_state, "No recorder"};
+      } else if (type == "configure") {
+        result = configure(operation.at("config"));
+      } else if (type == "attach_recorder") {
+        result = attach_recorder(operation.at("recorder"));
+      } else if (type == "close_recorder") {
+        result = recorder ? recorder->close() : Result{Status::invalid_state, "No recorder"};
       } else {
-        throw std::invalid_argument("Expected a reset or step operation");
+        throw std::invalid_argument("Unrecognized scenario operation");
       }
       auto entry = result_json(result);
-      if (result) {
+      if (result && (type == "reset" || type == "step")) {
         entry["observation"] = observation_json(observation);
       }
       output["operations"].push_back(std::move(entry));
     }
   }
   world->set_request_hook({});
-  world->close();
+  output["close"] = result_json(world->close());
   if (capture_requests) {
     output["requests"] = std::move(requests);
   }

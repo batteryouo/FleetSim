@@ -41,11 +41,46 @@ FetchContent_Declare(nlohmann_json
   DOWNLOAD_NAME json.hpp
   SOURCE_DIR "${CMAKE_BINARY_DIR}/_deps/nlohmann-include/nlohmann"
 )
-FetchContent_MakeAvailable(libzmq msgpack_cxx nlohmann_json)
+set(YAML_BUILD_SHARED_LIBS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TESTS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_TOOLS OFF CACHE INTERNAL "")
+set(YAML_CPP_BUILD_CONTRIB OFF CACHE INTERNAL "")
+set(YAML_CPP_INSTALL OFF CACHE INTERNAL "")
+FetchContent_Declare(yaml_cpp
+  URL https://github.com/jbeder/yaml-cpp/archive/refs/tags/0.8.0.tar.gz
+  URL_HASH SHA256=fbe74bbdcee21d656715688706da3c8becfd946d92cd44705cc6098bb23b3a16
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+)
+FetchContent_Declare(ryu
+  URL https://codeload.github.com/ulfjack/ryu/tar.gz/refs/tags/v2.0
+  URL_HASH SHA256=a362882dca2b692810aa1508b4fa16572590babd3db394442fb77c89bc1ce9b7
+  DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+  SOURCE_SUBDIR ryu
+)
+FetchContent_MakeAvailable(libzmq msgpack_cxx nlohmann_json ryu)
+block()
+  # Scope the old-minimum-version diagnostic to the pinned yaml-cpp subproject.
+  if(DEFINED CACHE{CMAKE_WARN_DEPRECATED})
+    set(saved_deprecation_warnings "$CACHE{CMAKE_WARN_DEPRECATED}")
+  endif()
+  set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "Warn about CMake deprecations" FORCE)
+  FetchContent_MakeAvailable(yaml_cpp)
+  if(DEFINED saved_deprecation_warnings)
+    set(CMAKE_WARN_DEPRECATED "${saved_deprecation_warnings}" CACHE BOOL "Warn about CMake deprecations" FORCE)
+  else()
+    unset(CMAKE_WARN_DEPRECATED CACHE)
+  endif()
+endblock()
+
+add_library(fleetsim_ryu STATIC "${ryu_SOURCE_DIR}/ryu/d2s.c")
+target_include_directories(fleetsim_ryu SYSTEM PUBLIC "${ryu_SOURCE_DIR}")
 
 add_library(fleetsim_core STATIC
   src/codec.cpp
+  src/noise.cpp
   src/process.cpp
+  src/recording.cpp
+  src/recording_formats.cpp
   src/transport.cpp
   src/world.cpp
 )
@@ -58,21 +93,22 @@ target_compile_definitions(fleetsim_core PRIVATE
   FLEETSIM_SOURCE_SIM="${CMAKE_CURRENT_SOURCE_DIR}/../sim"
 )
 find_package(Threads REQUIRED)
-target_link_libraries(fleetsim_core PRIVATE libzmq-static Threads::Threads)
+target_link_libraries(fleetsim_core PRIVATE libzmq-static yaml-cpp::yaml-cpp fleetsim_ryu Threads::Threads)
 if(MINGW)
   target_compile_definitions(fleetsim_core PRIVATE ZMQ_STATIC)
 endif()
 
 add_executable(fleetsim_core_run tests/run.cpp)
 add_executable(fleetsim_core_test tests/core_test.cpp)
-foreach(target IN ITEMS fleetsim_core_run fleetsim_core_test)
+add_executable(fleetsim_phase2_test tests/phase2_test.cpp)
+foreach(target IN ITEMS fleetsim_core_run fleetsim_core_test fleetsim_phase2_test)
   target_link_libraries(${target} PRIVATE fleetsim_core Threads::Threads)
   target_include_directories(${target} PRIVATE src)
   target_include_directories(${target} SYSTEM PRIVATE "${msgpack_cxx_SOURCE_DIR}/include")
   target_compile_definitions(${target} PRIVATE MSGPACK_NO_BOOST)
 endforeach()
 
-foreach(target IN ITEMS fleetsim_core fleetsim_core_run fleetsim_core_test)
+foreach(target IN ITEMS fleetsim_core fleetsim_core_run fleetsim_core_test fleetsim_phase2_test)
   target_compile_features(${target} PUBLIC cxx_std_17)
   set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)
   if(MSVC)
@@ -86,3 +122,7 @@ enable_testing()
 add_test(NAME core_codec COMMAND fleetsim_core_test codec)
 add_test(NAME core_startup COMMAND fleetsim_core_test startup)
 add_test(NAME core_close COMMAND fleetsim_core_test close)
+add_test(NAME core_noise_streams COMMAND fleetsim_phase2_test streams)
+add_test(NAME core_noise_quantization COMMAND fleetsim_phase2_test quantization)
+add_test(NAME core_noise_validation COMMAND fleetsim_phase2_test validation)
+add_test(NAME core_recording_formats COMMAND fleetsim_phase2_test formats)
