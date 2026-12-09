@@ -435,29 +435,72 @@ fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
 ## Python binding
 
 Package `fleetsim`, a wheel that bundles the library but not the World (see
-Packaging). The surface follows
-today's `env.World` so existing callers can move with small changes:
+Packaging). It is pure Python over the C ABI through `ctypes`, with numpy as its
+only dependency, so it needs no compiler and exercises the ABI as any other
+language would. The surface stays close to today's `env.World` so existing
+callers can move with small changes:
 
 ```python
 import fleetsim
 
+config = fleetsim.Config.from_files(map_path, spec_path, noise_path, ["r0", "r1"])
+config.merge({"physics_dt": 0.01})
 with fleetsim.World.launch() as world:
-  world.configure(fleetsim.Config.from_files(map_path, spec_path, noise_path), robots=["r0", "r1"])
-  observation = world.reset(seed=7, poses=[(1, 0, 0), (2, 4, 1.5)])
-  observation = world.step([(0.5, 0.1), (0.3, -0.2)])
+  world.configure(config)
+  observation = world.reset(7, [(1, 0, 0), (2, 4, 1.5)])
+  observation = world.step([(0.5, 0.1), (0.3, -0.2)], doors={"north1_door": "open"})
   ranges = observation.robots[0].scan.ranges   # read-only numpy view
+  r1 = observation.robot("r1")
 ```
 
-- Arrays are read-only numpy views over the observation's buffers. A reused
-  observation invalidates earlier views; `copy()` detaches them.
-- Error statuses raise `fleetsim.Error` with a `code` attribute.
-- Lookup by robot ID (`observation.robot("r0")`) is kept beside index access.
+- **Library lookup**: `FLEETSIM_LIBRARY` names the shared library file if set;
+  otherwise the package loads the library bundled next to it.
+- **World**: `World.launch(godot=None, sim=None, bind=None, startup_timeout=60.0,
+  request_timeout=60.0, stop_timeout=10.0)` and `World.connect(endpoint,
+  request_timeout=60.0)` take seconds, as `env/` does. `close()` is explicit or
+  runs at the end of a `with` block; an exception raised in the block is never
+  replaced by a close error.
+- **Config**: `Config.from_files(map, spec, noise, robots)` with `noise=None` for
+  no noise, `Config(dict_or_json_text)`, `merge(dict_or_json_text)` with the C ABI
+  merge rule, and `text` and `to_dict()` for inspection.
+- **Poses and actions**: a sequence in configured robot order, an array of shape
+  `(n, 3)` or `(n, 2)`, or a dict keyed by robot ID. A reset dict covers every
+  robot. A step dict may leave out terminated robots, as in `env/`.
+- **Doors**: `reset(..., doors={"id": "open" | "closed"}, obstacles={"id": (x, y,
+  yaw)})` and `step(..., doors={"id": "open" | "close"})`, as in `env/`.
+- **Observations are never reused.** Each reset and step returns a new
+  `Observation`. Arrays are read-only numpy views over its buffers, and every
+  view keeps its observation alive, so a view stays valid and unchanged however
+  long it is kept. Reason: Python callers store observations, for example in
+  replay buffers, and a reused buffer would change them silently; a new handle
+  per step costs little next to the World round trip.
+- **Observation fields**: `seed`, `step`, `time`; `robots`, a tuple in configured
+  order that includes terminated robots, and `robot(id)`; `events`; `doors` and
+  `obstacles`, dicts keyed by ID; `pedestrians`. Each robot has `id`, `active`,
+  `terminated_this_step`, `pose`, `velocity`, `scan` and `sensed` (`None`
+  without noise, otherwise `scan`, `pose` and `velocity`). Each event has
+  `type`, `robot`, `with_`, `other`, `time` and `data`, the whole event as a
+  dict. `pedestrians` has `ids`, `poses` `(n, 3)`, `velocities` `(n, 2)` and
+  `legs` `(n, 2, 2)`, and is empty when pedestrians are not observed. Door states
+  are the strings `"closed"`, `"opening"`, `"open"` and `"closing"`. Poses and
+  velocities are tuples of floats; scan ranges are arrays.
+- **Recording**: `Recorder(directory, keep="all", include_scans=False)`,
+  `world.attach_recorder(recorder)` before configure, `recorder.mark(label,
+  robot=None, **data)`, `recorder.error` (`None` or the first failure as a
+  `fleetsim.Error`) and `recorder.close()`.
+- **Errors**: a status other than `FSIM_OK` raises `fleetsim.Error`, a
+  `RuntimeError` with `code` (the `fsim_status` value), `name` and the message
+  from `fsim_last_error`. A value that Python cannot convert, such as a pose of
+  the wrong length, raises `TypeError` or `ValueError` before the library is
+  called.
+- **Threads**: `ctypes` releases the GIL during library calls, so Worlds on
+  different threads step in parallel. One World is still not thread-safe.
 
 During migration, `env/` remains the reference for requests, ground truth and
-recording files. Parity tests run the same configuration, seed and actions
-through `env.World` and `fleetsim.World` and require identical requests, ground
-truth and recording files, and sensed values within the tolerance in
-Determinism.
+recording files. Parity is a chain: the core matches `env.World` as in phases 1
+and 2, with identical requests, ground truth and recording files and sensed
+values within the tolerance in Determinism; the Python binding matches the core
+exactly, because both run the same scenarios through the same library.
 
 ## Determinism
 
