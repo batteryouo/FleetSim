@@ -259,11 +259,18 @@ change. They report geometry and labels only. Meaning such as "pickup point" or
 ```c
 fsim_status fsim_recorder_open(const char* directory, const fsim_recorder_options* options, fsim_recorder** out);
 fsim_status fsim_world_attach_recorder(fsim_world* world, fsim_recorder* recorder);   /* before configure */
-fsim_status fsim_recorder_mark(fsim_recorder* recorder, const char* kind, const char* fields_json);
+fsim_status fsim_recorder_mark(fsim_recorder* recorder, const char* label,
+                               const char* robot_id,      /* NULL: no robot */
+                               const char* data_json);    /* NULL: empty object */
 ```
 
-The file layout and incident index follow `docs/recording.md`. Episodes
-written by any binding load in the existing replay viewer.
+- `fsim_recorder_options` holds `keep` (all episodes, or only episodes with
+  incidents) and `include_scans`, as in `docs/recording.md`.
+- The file layout and incident index follow `docs/recording.md`. Episodes
+  written by any binding load in the existing replay viewer, and a repeated run
+  writes byte-identical files.
+- Reading recordings stays in the Python client and the viewer for now; a C
+  reader may be added in a later minor version.
 
 ### Versioning
 
@@ -318,16 +325,30 @@ with fleetsim.World.launch() as world:
 - Error statuses raise `fleetsim.Error` with a `code` attribute.
 - Lookup by robot ID (`observation.robot("r0")`) is kept beside index access.
 
-During migration, `env/` remains the reference implementation. Parity tests
-run the same configuration, seed and actions through `env.World` and
-`fleetsim.World` and require identical observations, sensed values and
-recording files.
+During migration, `env/` remains the reference for requests, ground truth and
+recording files. Parity tests run the same configuration, seed and actions
+through `env.World` and `fleetsim.World` and require identical requests, ground
+truth and recording files, and sensed values within the tolerance in
+Determinism.
 
 ## Determinism
 
 With the same build, machine, configuration, seed, initial poses and actions,
-every binding returns bit-identical ground truth, sensed values and recordings.
-Cross-platform bit identity is not promised, as in the protocol.
+every binding returns bit-identical ground truth, sensed values and recordings,
+because all bindings share the client core. Cross-platform bit identity is not
+promised, as in the protocol.
+
+The client core is the reference for sensed values. The Python client `env/`
+computes noise with NumPy and the Python math library, whose last-bit rounding
+differs from the core's math library. Its sensed values therefore match the core
+only to a tolerance of `1e-12`, relative, or absolute near zero. Where a
+rounding step amplifies the last bit, larger differences are possible: a range
+quantized by the lidar `resolution` may differ by one step when the unquantized
+value lies at a rounding midpoint, and a range at the scan limits may become
+infinite on one side only. Recording files store ground truth and no sensed values,
+so they stay byte-identical. Sensed values recomputed through the core from a
+recording made with `env/` may differ from those `env/` returned in the same
+way.
 
 ## Packaging
 
