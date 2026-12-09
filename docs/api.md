@@ -124,18 +124,57 @@ the `fsim_` prefix. C99 is enough to include the header.
   `FSIM_INVALID_STATE`, `FSIM_STEP_MISMATCH`, `FSIM_UNSUPPORTED`, `FSIM_INTERNAL`,
   `FSIM_PROTOCOL_VERSION`, `FSIM_MALFORMED`). Client-side failures add
   `FSIM_IO`, `FSIM_TIMEOUT`, `FSIM_PROCESS` and `FSIM_NULL_ARGUMENT`.
-- **Error text**: `fsim_world_last_error(world)` returns a UTF-8 message for the
-  last failed call on that handle. The pointer stays valid until the next call
-  on the handle.
-- **Strings** are UTF-8 and null-terminated. Returned strings are owned by the
-  handle that returned them.
+  `fsim_status_name(status)` returns a static name such as `"invalid_argument"`.
+- **Error text**: `fsim_last_error()` returns a UTF-8 message for the last
+  failed call on the calling thread. Every failing call sets it; successful calls
+  leave it unchanged. The pointer stays valid until the next failing call on the
+  same thread. Thread-local storage also covers calls without a handle, such as
+  a failed launch.
+- **No exceptions cross the boundary.** An unexpected internal failure returns
+  `FSIM_INTERNAL`.
+- **Arguments**: a required pointer that is `NULL` gives `FSIM_NULL_ARGUMENT`.
+  An array length that does not match the configured robot count, an index out
+  of range, or a `struct_size` smaller than the first released size gives
+  `FSIM_INVALID_ARGUMENT`.
+- **Strings** are UTF-8 and null-terminated. Strings returned through a view are
+  owned by the handle that returned them. Strings returned through `char**`
+  belong to the caller and are released with `fsim_string_free`.
 - **Threads**: a handle is not thread-safe. Different `fsim_world` handles are
   independent and may be used from different threads or processes. There is no
   batched handle that steps several Worlds in one call; parallel training runs
   one `fsim_world` per thread or process.
-- **Extensible structs** start with `uint32_t struct_size`. The caller sets it
-  to `sizeof` the struct it was compiled against, so later versions can append
-  fields without breaking older callers.
+- **Extensible structs** start with `uint32_t struct_size`. For input structs,
+  the caller sets it to `sizeof` the struct it was compiled against, and the
+  library reads only that many bytes; missing trailing fields take their
+  defaults. For view structs that the library fills, the caller sets it the same
+  way, and the library writes only that many bytes. Later versions append fields
+  only.
+
+### World handles
+
+```c
+typedef struct {
+  uint32_t struct_size;
+  const char* godot_path;         /* NULL: GODOT_BIN, then PATH */
+  const char* sim_path;           /* NULL: FLEETSIM_SIM_DIR, then the source checkout */
+  const char* bind;               /* NULL: "127.0.0.1" */
+  uint32_t startup_timeout_ms;    /* 0: 60000 */
+  uint32_t request_timeout_ms;    /* 0: 60000 */
+  uint32_t stop_timeout_ms;       /* 0: 10000 */
+} fsim_launch_options;
+
+fsim_status fsim_world_launch(const fsim_launch_options* options, fsim_world** world_out);  /* options may be NULL */
+fsim_status fsim_world_connect(const char* endpoint, uint32_t request_timeout_ms, fsim_world** world_out);
+fsim_status fsim_world_close(fsim_world* world);
+void        fsim_world_free(fsim_world* world);
+```
+
+- `fsim_world_close` asks the World to exit, stops a launched process and ends
+  the current recorded episode. It returns the first recording failure, if any.
+  Later calls on the handle return `FSIM_IO`.
+- `fsim_world_free` closes the handle if needed, ignores errors and releases it.
+- A request timeout closes the connection, as in the Python client. The handle
+  then returns `FSIM_IO` until it is freed.
 
 ### Configuration input
 
@@ -147,14 +186,24 @@ fsim_status fsim_world_configure(fsim_world* world, const char* config_json, siz
 
 The JSON object holds `map`, `robot_spec`, `robots`, and optional
 `physics_dt`, `physics_steps_per_control`, `pedestrians`, `obstacles` and
-`noise`, with the meanings in `docs/protocol.md` and `docs/noise.md`. Helpers
-build it from files:
+`noise`, with the meanings in `docs/protocol.md` and `docs/noise.md`. A
+`pedestrians`, `obstacles` or `noise` value of `null` counts as absent, so
+`"noise": null` disables noise. Helpers build it from files and edit it without
+a JSON library on the caller's side:
 
 ```c
 fsim_status fsim_config_from_files(const char* map_path, const char* robot_spec_path,
-                                 const char* noise_path, char** config_json_out);
+                                   const char* noise_path,              /* NULL: no noise */
+                                   const char* const* robot_ids, size_t robot_count,
+                                   char** config_json_out);
+fsim_status fsim_config_merge(const char* config_json, const char* patch_json,
+                              char** config_json_out);                 /* replaces top-level keys */
 void fsim_string_free(char* text);
 ```
+
+`fsim_config_merge` replaces each top-level key of the configuration with the
+value from the patch, so a caller can add `pedestrians` or change `physics_dt`
+with a short JSON literal.
 
 Reason: the configuration is large, nested and changes with the protocol.
 Mirroring it in C structs would duplicate the schema in every version. Configure
@@ -169,6 +218,12 @@ Actions and resets use flat arrays in configured robot order:
 ```c
 typedef struct {
   uint32_t struct_size;
+  const char* doors_json;         /* NULL, or {"door_id": "open" | "closed", ...} */
+  const char* obstacles_json;     /* NULL, or {"obstacle_id": [x, y, yaw], ...} */
+} fsim_reset_options;
+
+typedef struct {
+  uint32_t struct_size;
   int32_t target_kind;            /* FSIM_TARGET_DOOR; more kinds in later versions */
   const char* target_id;          /* entity ID, for example a door annotation ID */
   int32_t command;                /* per kind, for example FSIM_DOOR_OPEN / FSIM_DOOR_CLOSE */
@@ -176,13 +231,13 @@ typedef struct {
 } fsim_command;
 
 fsim_status fsim_world_reset(fsim_world* world, uint64_t seed,
-                           const double* poses, size_t robot_count,         /* robot_count * 3: x, y, yaw */
-                           const fsim_reset_options* options,                /* NULL: defaults */
-                           fsim_observation** observation_out);
+                             const double* poses, size_t robot_count,         /* robot_count * 3: x, y, yaw */
+                             const fsim_reset_options* options,                /* NULL: defaults */
+                             fsim_observation** observation_out);
 fsim_status fsim_world_step(fsim_world* world,
-                          const double* actions, size_t robot_count,        /* robot_count * 2: v, w */
-                          const fsim_command* commands, size_t command_count,
-                          fsim_observation** observation_out);
+                            const double* actions, size_t robot_count,        /* robot_count * 2: v, w */
+                            const fsim_command* commands, size_t command_count,
+                            fsim_observation** observation_out);
 ```
 
 - `actions` always covers every configured robot. Entries of terminated robots
@@ -193,17 +248,26 @@ fsim_status fsim_world_step(fsim_world* world,
   the protocol's `doors` step field.
 - The client core supplies the step index, so `FSIM_STEP_MISMATCH` only occurs
   with a raw request.
-- `fsim_reset_options` holds initial door states and explicit obstacle poses.
+- `fsim_reset_options` holds initial door states and explicit obstacle poses, in
+  the protocol's JSON shapes.
 - Passing an existing observation in `*observation_out` reuses its buffers.
   Passing `NULL` allocates a new one. Reuse avoids an allocation per step in
-  training loops.
+  training loops. A failed call leaves `*observation_out` and its contents
+  unchanged.
 
 ### Observations
 
-An observation handle owns all of its arrays. Accessors return views that stay
-valid until the handle is freed or reused.
+An observation handle owns all of its arrays and strings and does not depend on
+the World handle; it may outlive it. Accessors return views that stay valid
+until the handle is freed or reused.
 
 ```c
+typedef struct {
+  double angle_min, angle_max, angle_increment, range_min, range_max;
+  const double* ranges;
+  size_t count;
+} fsim_scan;
+
 typedef struct {
   uint32_t struct_size;
   const char* id;
@@ -211,32 +275,63 @@ typedef struct {
   int32_t terminated_this_step;
   double pose[3];                 /* ground truth */
   double velocity[2];
-  fsim_scan scan;                  /* angles, limits, const double* ranges, size_t count */
+  fsim_scan scan;
   int32_t has_sensed;
   fsim_scan sensed_scan;
   double sensed_pose[3];
   double sensed_velocity[2];
 } fsim_robot_view;
 
-uint64_t fsim_observation_step(const fsim_observation* observation);
-double   fsim_observation_time(const fsim_observation* observation);
-size_t   fsim_observation_robot_count(const fsim_observation* observation);
+typedef struct {
+  uint32_t struct_size;
+  const char* type;               /* "collision" */
+  const char* robot;
+  const char* with;               /* "map", "robot", "door", "pedestrian", "obstacle" */
+  const char* other;              /* ID of the primitive, robot, door, pedestrian or obstacle */
+  double time;
+  const char* json;               /* the whole event map as JSON, for fields added later */
+} fsim_event_view;
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  int32_t state;                  /* FSIM_DOOR_CLOSED / OPENING / OPEN / CLOSING */
+  double fraction;
+  int32_t blocked;
+} fsim_door_view;
+
+typedef struct {
+  uint32_t struct_size;
+  const char* id;
+  const char* type;
+  double pose[3];
+} fsim_obstacle_view;
+
+uint64_t    fsim_observation_seed(const fsim_observation* observation);
+uint64_t    fsim_observation_step(const fsim_observation* observation);
+double      fsim_observation_time(const fsim_observation* observation);
+size_t      fsim_observation_robot_count(const fsim_observation* observation);
 fsim_status fsim_observation_robot(const fsim_observation* observation, size_t index, fsim_robot_view* view);
-size_t   fsim_observation_event_count(const fsim_observation* observation);
+size_t      fsim_observation_event_count(const fsim_observation* observation);
 fsim_status fsim_observation_event(const fsim_observation* observation, size_t index, fsim_event_view* view);
-size_t   fsim_observation_door_count(const fsim_observation* observation);
+size_t      fsim_observation_door_count(const fsim_observation* observation);
 fsim_status fsim_observation_door(const fsim_observation* observation, size_t index, fsim_door_view* view);
+size_t      fsim_observation_obstacle_count(const fsim_observation* observation);
+fsim_status fsim_observation_obstacle(const fsim_observation* observation, size_t index, fsim_obstacle_view* view);
 /* Pedestrian ground truth as contiguous arrays; count is 0 when not observed. */
-size_t   fsim_observation_pedestrians(const fsim_observation* observation,
-                                     const double** poses,       /* count * 3 */
-                                     const double** velocities,  /* count * 2 */
-                                     const double** legs);       /* count * 4 */
-size_t   fsim_observation_obstacles(const fsim_observation* observation, fsim_obstacle_view* views, size_t capacity);
+size_t      fsim_observation_pedestrians(const fsim_observation* observation,
+                                         const double** poses,       /* count * 3 */
+                                         const double** velocities,  /* count * 2 */
+                                         const double** legs);       /* count * 4 */
+const char* fsim_observation_pedestrian_id(const fsim_observation* observation, size_t index);
+void        fsim_observation_free(fsim_observation* observation);
 ```
 
 - Robot entries always cover every configured robot, in configured order, so
   indices are stable during an episode. This differs from the wire reply, which
   omits robots terminated before the request.
+- Doors, obstacles and pedestrians keep the protocol's order. Obstacles are
+  present only on the reset observation, as in the protocol.
 - Contiguous arrays let Python and C++ wrap the data without copying.
 
 ### Map queries
@@ -257,25 +352,48 @@ change. They report geometry and labels only. Meaning such as "pickup point" or
 ### Recording
 
 ```c
-fsim_status fsim_recorder_open(const char* directory, const fsim_recorder_options* options, fsim_recorder** out);
+typedef struct {
+  uint32_t struct_size;
+  int32_t keep;                   /* FSIM_KEEP_ALL (default) / FSIM_KEEP_INCIDENTS */
+  int32_t include_scans;
+} fsim_recorder_options;
+
+fsim_status fsim_recorder_open(const char* directory, const fsim_recorder_options* options,  /* NULL: defaults */
+                               fsim_recorder** recorder_out);
 fsim_status fsim_world_attach_recorder(fsim_world* world, fsim_recorder* recorder);   /* before configure */
 fsim_status fsim_recorder_mark(fsim_recorder* recorder, const char* label,
                                const char* robot_id,      /* NULL: no robot */
                                const char* data_json);    /* NULL: empty object */
+fsim_status fsim_recorder_status(const fsim_recorder* recorder, const char** message_out);  /* message_out may be NULL */
+fsim_status fsim_recorder_close(fsim_recorder* recorder);
+void        fsim_recorder_free(fsim_recorder* recorder);
 ```
 
-- `fsim_recorder_options` holds `keep` (all episodes, or only episodes with
-  incidents) and `include_scans`, as in `docs/recording.md`.
+- A recorder serves one World at a time. The World holds its own reference, so
+  the caller may free the recorder handle while it is attached; recording goes
+  on until the World closes.
+- A recording failure does not fail the World call. The reset or step returns
+  `FSIM_OK` with its observation, because the World has already advanced. The
+  recorder stops recording and keeps the first failure, which
+  `fsim_recorder_status`, `fsim_recorder_close` and `fsim_world_close` return.
+  A mark on a failed recorder returns that failure.
+- `fsim_recorder_close` ends the current episode and writes its index. Recording
+  resumes at the next reset if the recorder is still attached and has not
+  failed.
 - The file layout and incident index follow `docs/recording.md`. Episodes
   written by any binding load in the existing replay viewer, and a repeated run
   writes byte-identical files.
+- A stored configuration holds the canonical noise spec: the validated spec
+  with fields in spec order and every model value as a float. `env/` stores the
+  noise dict it was given, so its configuration files match the core's when
+  that dict came from `env.noise.load_noise`.
 - Reading recordings stays in the Python client and the viewer for now; a C
   reader may be added in a later minor version.
 
 ### Versioning
 
 - `fsim_api_version()` returns `major * 10000 + minor * 100 + patch`. The header
-  defines `FSIM_API_VERSION` with the same encoding.
+  defines `FSIM_API_VERSION` with the same encoding. The first release is 0.1.0.
 - While the major version is 0, any release may change or remove declarations.
   Callers rebuild against the matching header. Version 1.0 is declared once a
   consumer project in another repository runs on the API.
@@ -288,21 +406,22 @@ fsim_status fsim_recorder_mark(fsim_recorder* recorder, const char* label,
 
 ## C++ binding
 
-Header-only `fleetsim/fleetsim.hpp` over the C ABI:
+Header-only `fleetsim/fleetsim.hpp` over the C ABI. It needs C++17:
 
 ```cpp
 auto world = fleetsim::World::launch();                       // or World::connect(endpoint)
-world.configure(fleetsim::Config::from_files(map, spec, noise).robots({"r0", "r1"}));
+world.configure(fleetsim::Config::from_files(map, spec, noise, {"r0", "r1"}));
 auto observation = world.reset(7, {{1, 0, 0}, {2, 4, 1.5}});
 std::vector<fleetsim::Action> actions{{0.5, 0.1}, {0.3, -0.2}};
-observation = world.step(actions);
-std::span<const double> ranges = observation.robot(0).scan().ranges();
+world.step(actions, observation);                              // reuses the observation
+fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
 ```
 
-- Handles are RAII and move-only.
+- Handles are RAII and move-only. `Config` holds JSON text and offers `merge`.
 - Errors throw `fleetsim::Error` carrying the `fsim_status` code and message.
-- Views use `std::span` and `std::string_view`. They borrow from the
-  observation and must not outlive it.
+- `fleetsim::Span` is a minimal read-only view (`data`, `size`, iteration,
+  indexing), because `std::span` needs C++20. Views and `std::string_view`
+  values borrow from the observation and must not outlive it or its reuse.
 
 ## Python binding
 
@@ -359,9 +478,13 @@ way.
   bundled in the library package or the Python wheel. The `sim/` path comes from
   `fsim_launch_options`, then `FLEETSIM_SIM_DIR`, then the source checkout the
   library was built from.
-- CMake builds `libfleetsim` and installs a config package (`find_package(fleetsim)`).
-  The client core depends on a MessagePack and a ZeroMQ library that are pinned
-  like godot-cpp.
+- CMake builds the shared library `fleetsim` and installs it with `fleetsim.h`,
+  `fleetsim/fleetsim.hpp` and a config package (`find_package(fleetsim)`, target
+  `fleetsim::fleetsim`). Third-party dependencies are pinned like godot-cpp and
+  linked statically, so the library exports only `fsim_` symbols and needs no
+  runtime DLLs beyond the operating system's; on MinGW this includes the GCC and
+  C++ runtimes. The Linux soname carries major and minor while the major version
+  is 0 (`libfleetsim.so.0.1`).
 - Supported platforms are those in `docs/native-build.md`: Windows x86_64 and
   Linux x86_64.
 
@@ -393,7 +516,7 @@ model; none is part of 0.1.
 | Phase | Content | Acceptance | Status |
 |---|---|---|---|
 | 1 | C++ client core in `client/`: codec, transport, launcher, configure/reset/step/close | Same ground truth as `env.World` for the same inputs | Done |
-| 2 | Noise and recording in the client core | Bit-identical sensed values and recording files; the replay viewer loads them | |
+| 2 | Noise and recording in the client core | Recording files identical to `env/`; sensed values as in Determinism; the replay viewer loads them | Done |
 | 3 | C ABI and C++ header | A C program runs an episode | |
 | 4 | Python binding | Parity tests against `env.World` pass | |
 | 5 | Map queries | Points, doors and zones of the synthetic map are listed | |
