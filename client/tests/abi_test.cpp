@@ -184,6 +184,21 @@ void test_catalog() {
     "- {id: cart, kind: movable, lidar_transparent: no, parts: [{center: [0, 0.5], size: [1, 2]}]}\n", text) ==
     FSIM_OK && text == R"({"cart":{"parts":[{"center":[0,0.5],"size":[1,2]}],"lidar_transparent":false}})",
     "movable entries only");
+  check(load_catalog("version: 1\nentries:\n"
+    "- {id: a, kind: movable, lidar_transparent: false, parts: &shared [{center: [0, 0]}]}\n"
+    "- {id: b, kind: movable, lidar_transparent: false, parts: *shared}\n", text) == FSIM_OK &&
+    text == R"({"a":{"parts":[{"center":[0,0]}],"lidar_transparent":false},)"
+            R"("b":{"parts":[{"center":[0,0]}],"lidar_transparent":false}})", "aliases");
+  check(load_catalog("version: 1\nentries:\n- {id: a, kind: movable, lidar_transparent: false, parts: [{yaw: 1.0e-400, "
+    "z_min: !!int 1:75, z_max: !!int 1:999999999999999999999999999999}]}\n", text) == FSIM_OK &&
+    text == R"({"a":{"parts":[{"yaw":0.0,"z_min":135,"z_max":1e+30}],"lidar_transparent":false}})",
+    "float underflow and sexagesimal integers as PyYAML reads them");
+  check(load_catalog("version: 1\nentries:\n- {id: a, kind: movable, lidar_transparent: false, parts: ["
+    "{signed: !!int \"1:+5\", spaced: !!int \"1: 5\", negative: !!int \"1:-5\", float: !!float \"1: 30.5\"}]}\n",
+    text) == FSIM_OK &&
+    text == R"({"a":{"parts":[{"signed":65,"spaced":65,"negative":55,"float":90.5}],"lidar_transparent":false}})",
+    "sexagesimal components through Python's int() and float()");
+  const std::string huge = "1" + std::string(400, '0');
   const std::pair<const char*, const char*> errors[] = {
     {"version: 2\nentries: []\n", "version"},
     {"entries: []\n", "version"},
@@ -194,10 +209,29 @@ void test_catalog() {
     {"version: 1\nentries:\n- {id: a, kind: static}\n- {id: a, kind: static}\n", "Duplicate catalog id: a"},
     {"version: 1\nversion: 1\nentries: []\n", "Duplicate YAML key"},
     {"version: 1\nentries: [\n", "Invalid obstacle catalog YAML"},
+    {"version: 1\nentries:\n- {id: a, kind: movable, lidar_transparent: false, parts: [{yaw: .inf}]}\n",
+     "must be finite: entries[0].parts[0].yaw"},
+    {"version: 1\nentries:\n- {id: a, kind: static, parts: [{z_max: -.inf}]}\n",
+     "must be finite: entries[0].parts[0].z_max"},
+    {"version: 1\nentries:\n- {id: a, kind: movable, lidar_transparent: false, parts: [{size: [.nan, 1]}]}\n",
+     "must be finite: entries[0].parts[0].size[0]"},
+    {"version: 1\nbase: &base {kind: static}\nentries:\n- {<<: *base, id: a}\n", "merge keys (<<)"},
+    {"version: 1\nentries:\n- {id: a, kind: static, parts: [{yaw: 1.0e+309}]}\n",
+     "must be finite: entries[0].parts[0].yaw"},
+    {"version: 1\nentries:\n- {id: a, kind: static, parts: [{yaw: -1.0e+309}]}\n",
+     "must be finite: entries[0].parts[0].yaw"},
+    {"version: 1\nentries:\n- {id: a, kind: static, parts: [{yaw: !!int 01:30}]}\n", "Invalid YAML integer"},
   };
   for (const auto& [yaml, message] : errors) {
     check(load_catalog(yaml, text) == FSIM_INVALID_ARGUMENT && std::strstr(fsim_last_error(), message), message);
   }
+  check(load_catalog(("version: 1\nentries:\n- {id: a, kind: static, parts: [{z_max: " + huge + "}]}\n").c_str(),
+    text) == FSIM_INVALID_ARGUMENT && std::strstr(fsim_last_error(), "must be finite: entries[0].parts[0].z_max"),
+    "integer beyond the double range");
+  check(load_catalog(("version: 1\nentries:\n- {id: a, kind: static, parts: [{z_max: !!int 1:" + std::string(400, '9') +
+    "}]}\n").c_str(), text) == FSIM_INVALID_ARGUMENT &&
+    std::strstr(fsim_last_error(), "must be finite: entries[0].parts[0].z_max"),
+    "sexagesimal integer beyond the double range");
 }
 
 // Every value of every view, with finders checked against the index, so that reads compare as strings.

@@ -127,9 +127,26 @@ Result config_from_files(const std::filesystem::path& map, const std::filesystem
   }
 }
 
+namespace {
+// Throws std::invalid_argument naming the first non-finite number, such as entries[0].parts[1].yaw.
+void require_finite(const Json& value, const std::string& path) {
+  if (value.is_number_float() && !std::isfinite(value.get<double>())) {
+    throw std::invalid_argument("Obstacle catalog numbers must be finite: " + path);
+  }
+  if (value.is_object()) {
+    for (auto it = value.begin(); it != value.end(); ++it) {
+      require_finite(*it, path.empty() ? it.key() : path + "." + it.key());
+    }
+  } else if (value.is_array()) {
+    for (size_t i = 0; i < value.size(); ++i) require_finite(value[i], path + "[" + std::to_string(i) + "]");
+  }
+}
+}  // namespace
+
 Result load_catalog(const std::filesystem::path& path, Json& catalog) {
   try {
     const Json source = load_yaml_file(path, "obstacle catalog");
+    require_finite(source, "");
     const auto version = source.is_object() ? source.find("version") : source.end();
     if (!source.is_object() || version == source.end() || !version->is_number_integer() || *version != 1) {
       return invalid("Unsupported obstacle catalog version");

@@ -224,9 +224,18 @@ with a short JSON literal.
 `spec/obstacles/catalog.yaml` and returns its movable entries as the JSON object
 that `obstacles.catalog` expects, keyed by catalog ID with `parts` and
 `lidar_transparent`. Static entries are skipped. It checks `version: 1`, unique
-IDs and the entry kinds; the World checks part geometry at configure. Placements
-belong to the caller's scene, so the caller adds `placements` and merges the
-whole `obstacles` value.
+IDs, the entry kinds and that every number in the file is finite, naming the
+field of the first failure; the World checks part geometry at configure.
+Placements belong to the caller's scene, so the caller adds `placements` and
+merges the whole `obstacles` value.
+
+Catalog and noise YAML accept the subset the map compiler reads: one document,
+YAML 1.1 scalars as PyYAML `safe_load` resolves them, string keys without
+duplicates, and anchors with aliases. Merge keys (`<<`) and timestamps are
+rejected. Floats that overflow become infinite and so fail the finite check;
+floats that underflow become zero; integers beyond 64 bits become the nearest
+double. `env.obstacles.load_catalog` uses plain `safe_load` and is more
+lenient: it accepts merge keys and non-finite numbers.
 
 Reason: the configuration is large, nested and changes with the protocol.
 Mirroring it in C structs would duplicate the schema in every version. Configure

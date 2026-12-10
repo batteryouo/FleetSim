@@ -28,90 +28,190 @@ void accumulate(std::string& digits, unsigned base, unsigned value) {
   }
 }
 
+// Decimal numbers below are stored least significant digit first, without leading zeros.
+void trim(std::string& digits) {
+  while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+}
+
+void add(std::string& digits, const std::string& number) {
+  unsigned carry = 0;
+  for (size_t i = 0; i < number.size() || carry != 0; ++i) {
+    unsigned sum = carry + (i < number.size() ? unsigned(number[i] - '0') : 0);
+    if (i < digits.size()) {
+      sum += unsigned(digits[i] - '0');
+      digits[i] = char('0' + sum % 10);
+    } else {
+      digits += char('0' + sum % 10);
+    }
+    carry = sum / 10;
+  }
+}
+
+bool less(const std::string& a, const std::string& b) {
+  if (a.size() != b.size()) return a.size() < b.size();
+  return std::lexicographical_compare(a.rbegin(), a.rend(), b.rbegin(), b.rend());
+}
+
+// a - b for a >= b.
+std::string subtract(std::string a, const std::string& b) {
+  int borrow = 0;
+  for (size_t i = 0; i < a.size(); ++i) {
+    int digit = (a[i] - '0') - borrow - (i < b.size() ? b[i] - '0' : 0);
+    borrow = digit < 0;
+    a[i] = char('0' + digit + 10 * borrow);
+  }
+  trim(a);
+  return a;
+}
+
+std::string_view strip(std::string_view text) {
+  constexpr const char* space = " \t\n\r\f\v";
+  const auto first = text.find_first_not_of(space);
+  if (first == std::string_view::npos) return {};
+  return text.substr(first, text.find_last_not_of(space) - first + 1);
+}
+
+// Python's int(text, base): surrounding whitespace, an optional sign, the base's optional prefix, then digits.
+void python_int(std::string_view text, unsigned base, bool& negative, std::string& digits) {
+  text = strip(text);
+  negative = !text.empty() && text.front() == '-';
+  if (!text.empty() && (negative || text.front() == '+')) text.remove_prefix(1);
+  if (text.size() > 1 && text[0] == '0') {
+    const char prefix = char(text[1] | 0x20);
+    if ((base == 16 && prefix == 'x') || (base == 8 && prefix == 'o') || (base == 2 && prefix == 'b')) {
+      text.remove_prefix(2);
+    }
+  }
+  if (text.empty()) throw std::invalid_argument("Invalid YAML integer");
+  digits = "0";
+  for (const char c : text) {
+    const unsigned digit = c >= '0' && c <= '9' ? unsigned(c - '0') :
+      c >= 'a' && c <= 'f' ? unsigned(c - 'a' + 10) :
+      c >= 'A' && c <= 'F' ? unsigned(c - 'A' + 10) : 99;
+    if (digit >= base) throw std::invalid_argument("Invalid YAML integer");
+    accumulate(digits, base, digit);
+  }
+}
+
+// PyYAML's construct_yaml_int: underscores removed, then a sign, then 0b, 0x, a leading 0 (octal), sexagesimal
+// or decimal, in that order. Each part goes through Python's int(), so sexagesimal components may have any
+// size, whitespace or a sign: 1:75 is 135 and 1:-5 is 55.
 Json yaml_integer(std::string text) {
   text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
   if (text.empty()) throw std::invalid_argument("Invalid YAML integer");
-  const bool negative = text.front() == '-';
+  bool negative = text.front() == '-';
   if (negative || text.front() == '+') text.erase(0, 1);
   if (text.empty()) throw std::invalid_argument("Invalid YAML integer");
-  std::string digits("0");
-  if (text.find(':') != std::string::npos) {
+  // Positive and negative parts are summed apart, then subtracted.
+  std::string positive("0"), negatives("0"), digits;
+  bool minus = false;
+  const auto part = [&](std::string_view value, unsigned base) {
+    python_int(value, base, minus, digits);
+    add(minus ? negatives : positive, digits);
+  };
+  if (text.rfind("0b", 0) == 0) {
+    part(std::string_view(text).substr(2), 2);
+  } else if (text.rfind("0x", 0) == 0) {
+    part(std::string_view(text).substr(2), 16);
+  } else if (text.front() == '0') {
+    part(text, 8);
+  } else if (text.find(':') != std::string::npos) {
     size_t start = 0;
-    do {
+    for (;;) {
       const auto end = text.find(':', start);
-      const auto component = text.substr(start, end - start);
-      if (component.empty()) throw std::invalid_argument("Invalid YAML integer");
-      if (start == 0) {
-        for (const char digit : component) {
-          if (digit < '0' || digit > '9') throw std::invalid_argument("Invalid YAML integer");
-          accumulate(digits, 10, unsigned(digit - '0'));
-        }
-      } else {
-        size_t consumed = 0;
-        const auto number = std::stoul(component, &consumed);
-        if (consumed != component.size() || number >= 60) {
-          throw std::invalid_argument("Invalid YAML integer");
-        }
-        accumulate(digits, 60, static_cast<unsigned>(number));
-      }
+      accumulate(positive, 60, 0);
+      accumulate(negatives, 60, 0);
+      part(std::string_view(text).substr(start, end == std::string::npos ? end : end - start), 10);
       if (end == std::string::npos) break;
       start = end + 1;
-    } while (true);
+    }
   } else {
-    unsigned base = 10;
-    size_t start = 0;
-    if (text.size() > 1 && text.front() == '0') {
-      base = 8;
-      if (text[1] == 'x' || text[1] == 'b') {
-        base = text[1] == 'x' ? 16 : 2;
-        start = 2;
-      }
-    }
-    if (start == text.size()) throw std::invalid_argument("Invalid YAML integer");
-    for (size_t i = start; i < text.size(); ++i) {
-      const char c = text[i];
-      unsigned digit = c >= '0' && c <= '9' ? unsigned(c - '0') :
-        c >= 'a' && c <= 'f' ? unsigned(c - 'a' + 10) :
-        c >= 'A' && c <= 'F' ? unsigned(c - 'A' + 10) : 99;
-      if (digit >= base) throw std::invalid_argument("Invalid YAML integer");
-      accumulate(digits, base, digit);
-    }
+    part(text, 10);
   }
+  trim(positive);
+  trim(negatives);
+  if (less(positive, negatives)) negative = !negative;
+  digits = less(positive, negatives) ? subtract(negatives, positive) : subtract(positive, negatives);
   if (negative && digits != "0") digits += '-';
   std::reverse(digits.begin(), digits.end());
-  return Json::parse(digits);
+  try {
+    return Json::parse(digits);
+  } catch (const Json::out_of_range&) {
+    // Beyond the double range; callers' finite checks report the field.
+    return negative ? -infinity : infinity;
+  }
 }
 
+// A decimal float whose syntax is valid but whose extraction failed is out of range. As Python's float() does,
+// overflow gives an infinity, which callers' finite checks report with the field, and underflow gives zero.
+double beyond_range(const std::string& text) {
+  const bool negative = text.front() == '-';
+  const auto e = text.find_first_of("eE");
+  long long magnitude = 0;
+  if (e != std::string::npos) {
+    size_t i = e + 1;
+    const bool down = text[i] == '-';
+    if (text[i] == '+' || text[i] == '-') ++i;
+    for (; i < text.size(); ++i) magnitude = std::min(magnitude * 10 + (text[i] - '0'), 1LL << 40);
+    if (down) magnitude = -magnitude;
+  }
+  const auto mantissa = text.substr(0, e);
+  const auto first = mantissa.find_first_of("123456789");
+  const auto point = std::min(mantissa.find('.'), mantissa.size());
+  if (first != std::string::npos) {
+    // The power of ten of the first significant digit: 123 gives 2 and 0.001 gives -3.
+    magnitude += first < point ? static_cast<long long>(point - first) - 1 : -static_cast<long long>(first - point);
+  }
+  const double out = first != std::string::npos && magnitude > 0 ? infinity : 0.0;
+  return negative ? -out : out;
+}
+
+// Python's float(text) for the forms YAML allows: surrounding whitespace, then inf, infinity or nan with an
+// optional sign, or a decimal number.
+double python_float(std::string_view value) {
+  std::string text(strip(value));
+  const auto lower = [](std::string word) {
+    for (auto& c : word) c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+    return word;
+  };
+  const bool sign = !text.empty() && (text.front() == '-' || text.front() == '+');
+  const auto word = lower(text.substr(sign ? 1 : 0));
+  if (word == "inf" || word == "infinity") return text.front() == '-' ? -infinity : infinity;
+  if (word == "nan") return std::numeric_limits<double>::quiet_NaN();
+  static const std::regex decimal(R"(^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$)");
+  if (!std::regex_match(text, decimal)) throw std::invalid_argument("Invalid YAML float");
+  std::istringstream input(text);
+  input.imbue(std::locale::classic());
+  double out = 0;
+  if (!(input >> out)) return beyond_range(text);
+  return out;
+}
+
+// PyYAML's construct_yaml_float: underscores removed, lower case, a sign, then .inf, .nan, sexagesimal or a
+// plain float, each part through Python's float().
 double yaml_float(std::string text) {
   text.erase(std::remove(text.begin(), text.end(), '_'), text.end());
-  std::string lower = text;
-  for (auto& c : lower) {
-    if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-  }
-  if (lower == ".inf" || lower == "+.inf") return infinity;
-  if (lower == "-.inf") return -infinity;
-  if (lower == ".nan") return std::numeric_limits<double>::quiet_NaN();
-  static const std::regex decimal(R"(^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$)");
-  const auto parse = [&](std::string component) {
-    if (!std::regex_match(component, decimal)) throw std::invalid_argument("Invalid YAML float");
-    std::istringstream input(component);
-    input.imbue(std::locale::classic());
-    double out = 0;
-    if (!(input >> out)) throw std::invalid_argument("Invalid YAML float");
-    return out;
-  };
-  if (text.find(':') == std::string::npos) return parse(text);
+  for (auto& c : text) c = char(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  if (text.empty()) throw std::invalid_argument("Invalid YAML float");
   const bool negative = text.front() == '-';
   if (negative || text.front() == '+') text.erase(0, 1);
   double out = 0;
-  double factor = 1;
-  // The reference expands sexagesimal components from least significant to most significant.
-  for (;;) {
-    const auto end = text.rfind(':');
-    out += factor * parse(text.substr(end == std::string::npos ? 0 : end + 1));
-    if (end == std::string::npos) break;
-    text.resize(end);
-    factor *= 60;
+  if (text == ".inf") {
+    out = infinity;
+  } else if (text == ".nan") {
+    return std::numeric_limits<double>::quiet_NaN();
+  } else if (text.find(':') == std::string::npos) {
+    out = python_float(text);
+  } else {
+    double factor = 1;
+    // The reference expands sexagesimal components from least significant to most significant.
+    for (;;) {
+      const auto end = text.rfind(':');
+      out += factor * python_float(std::string_view(text).substr(end == std::string::npos ? 0 : end + 1));
+      if (end == std::string::npos) break;
+      text.resize(end);
+      factor *= 60;
+    }
   }
   return negative ? -out : out;
 }
@@ -159,7 +259,8 @@ Json yaml_value(const YAML::Node& node, unsigned depth = 0) {
       ((text[0] == 'o' || text[0] == 'O') && text.size() == 2);
   }
   if (tag == "tag:yaml.org,2002:null") return nullptr;
-  if (tag != "?" || std::regex_search(text, timestamp) || text == "<<" || text == "=") {
+  if (tag == "?" && text == "<<") throw std::invalid_argument("YAML merge keys (<<) are not supported");
+  if (tag != "?" || std::regex_search(text, timestamp) || text == "=") {
     throw std::invalid_argument("Unsupported YAML scalar");
   }
   return text;

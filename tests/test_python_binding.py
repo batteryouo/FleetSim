@@ -110,8 +110,15 @@ class LibraryTests(unittest.TestCase):
                            encoding="utf-8")
       with self.assertRaises(fleetsim.Error) as caught:
         fleetsim.Config.load_catalog(duplicate)
-    self.assertEqual(caught.exception.name, "invalid_argument")
-    self.assertIn("Duplicate catalog id: a", caught.exception.message)
+      self.assertEqual(caught.exception.name, "invalid_argument")
+      self.assertIn("Duplicate catalog id: a", caught.exception.message)
+      infinite = Path(folder) / "infinite.yaml"
+      infinite.write_text("version: 1\nentries:\n- {id: a, kind: movable, lidar_transparent: false, "
+                          "parts: [{yaw: .inf}]}\n", encoding="utf-8")
+      with self.assertRaises(fleetsim.Error) as caught:
+        fleetsim.Config.load_catalog(infinite)
+      self.assertEqual(caught.exception.name, "invalid_argument")
+      self.assertIn("entries[0].parts[0].yaw", caught.exception.message)
   def test_maps_copy_their_values_and_raise_key_errors(self):
     path = GENERATED / "synthetic_ward.json"
     ward = load_json(path)
