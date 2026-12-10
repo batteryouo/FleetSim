@@ -1,6 +1,6 @@
 # Design Context
 
-This document records why Cadence is designed the way it is. It complements `docs/project-brief.md`, which states what the project is. It was distilled from the planning discussion that produced the brief.
+This document records why FleetSim is designed the way it is. It complements `docs/project-brief.md`, which states what the project is. It was distilled from the planning discussion that produced the brief.
 
 If this document and the brief disagree, the brief wins for current requirements; report the conflict so one of them can be fixed.
 
