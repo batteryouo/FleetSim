@@ -3,10 +3,12 @@
 #include "process.hpp"
 #include "recording.hpp"
 #include "transport.hpp"
+#include "yaml.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -120,6 +122,41 @@ Result config_from_files(const std::filesystem::path& map, const std::filesystem
     return {Status::io, error.what()};
   } catch (const Json::exception& error) {
     return invalid(error.what());
+  } catch (const std::invalid_argument& error) {
+    return invalid(error.what());
+  }
+}
+
+Result load_catalog(const std::filesystem::path& path, Json& catalog) {
+  try {
+    const Json source = load_yaml_file(path, "obstacle catalog");
+    const auto version = source.is_object() ? source.find("version") : source.end();
+    if (!source.is_object() || version == source.end() || !version->is_number_integer() || *version != 1) {
+      return invalid("Unsupported obstacle catalog version");
+    }
+    const auto entries = source.find("entries");
+    if (entries == source.end() || !entries->is_array()) return invalid("Obstacle catalog entries must be a list");
+    Json result = Json::object();
+    std::set<std::string> seen;
+    for (const auto& entry : *entries) {
+      const auto id = entry.is_object() ? entry.find("id") : entry.end();
+      if (id == entry.end() || !id->is_string()) return invalid("Every catalog entry needs a string id");
+      const auto& name = id->get_ref<const std::string&>();
+      if (!seen.insert(name).second) return invalid("Duplicate catalog id: " + name);
+      const auto kind = entry.find("kind");
+      if (kind == entry.end() || (*kind != "static" && *kind != "movable")) {
+        return invalid("Catalog entry " + name + " kind must be static or movable");
+      }
+      if (*kind != "movable") continue;
+      if (!entry.contains("parts") || !entry.contains("lidar_transparent")) {
+        return invalid("Catalog entry " + name + " needs parts and lidar_transparent");
+      }
+      result[name] = {{"parts", entry.at("parts")}, {"lidar_transparent", entry.at("lidar_transparent")}};
+    }
+    catalog = std::move(result);
+    return {};
+  } catch (const std::ios_base::failure& error) {
+    return {Status::io, error.what()};
   } catch (const std::invalid_argument& error) {
     return invalid(error.what());
   }

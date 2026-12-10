@@ -2,10 +2,13 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace {
 
@@ -156,6 +159,45 @@ void test_structs_and_arguments(const char* self) {
   fsim_world_free(nullptr);
   fsim_recorder_free(nullptr);
   fsim_observation_free(nullptr);
+}
+
+// Loads catalog YAML text through the ABI; on success the catalog JSON is left in `text`.
+fsim_status load_catalog(const char* yaml, std::string& text) {
+  const char* path = "abi_catalog_case.yaml";
+  std::ofstream(path, std::ios::binary) << yaml;
+  char* out = nullptr;
+  const auto status = fsim_config_load_catalog(path, &out);
+  std::remove(path);
+  text = out ? out : "";
+  fsim_string_free(out);
+  return status;
+}
+
+void test_catalog() {
+  char* out = nullptr;
+  check(fsim_config_load_catalog(nullptr, &out) == FSIM_NULL_ARGUMENT, "null catalog path");
+  check(fsim_config_load_catalog("catalog.yaml", nullptr) == FSIM_NULL_ARGUMENT, "null catalog output");
+  check(fsim_config_load_catalog("missing-catalog-for-abi-case.yaml", &out) == FSIM_IO && !out, "missing catalog");
+  std::string text;
+  check(load_catalog("version: 1\nentries:\n"
+    "- {id: rail, kind: static, lidar_transparent: false, parts: []}\n"
+    "- {id: cart, kind: movable, lidar_transparent: no, parts: [{center: [0, 0.5], size: [1, 2]}]}\n", text) ==
+    FSIM_OK && text == R"({"cart":{"parts":[{"center":[0,0.5],"size":[1,2]}],"lidar_transparent":false}})",
+    "movable entries only");
+  const std::pair<const char*, const char*> errors[] = {
+    {"version: 2\nentries: []\n", "version"},
+    {"entries: []\n", "version"},
+    {"version: 1\nentries: {}\n", "list"},
+    {"version: 1\nentries:\n- {kind: movable}\n", "string id"},
+    {"version: 1\nentries:\n- {id: a, kind: fixed}\n", "static or movable"},
+    {"version: 1\nentries:\n- {id: a, kind: movable, parts: []}\n", "lidar_transparent"},
+    {"version: 1\nentries:\n- {id: a, kind: static}\n- {id: a, kind: static}\n", "Duplicate catalog id: a"},
+    {"version: 1\nversion: 1\nentries: []\n", "Duplicate YAML key"},
+    {"version: 1\nentries: [\n", "Invalid obstacle catalog YAML"},
+  };
+  for (const auto& [yaml, message] : errors) {
+    check(load_catalog(yaml, text) == FSIM_INVALID_ARGUMENT && std::strstr(fsim_last_error(), message), message);
+  }
 }
 
 // Every value of every view, with finders checked against the index, so that reads compare as strings.
@@ -327,6 +369,7 @@ int main(int argc, char** argv) {
   try {
     test_plain();
     test_structs_and_arguments(argv[0]);
+    test_catalog();
     test_maps(argv[1]);
     test_errors();
     return 0;

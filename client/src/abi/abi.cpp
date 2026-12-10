@@ -311,6 +311,17 @@ fsim_status fsim_config_merge(const char* config, const char* patch, char** out)
   });
 }
 
+fsim_status fsim_config_load_catalog(const char* path, char** out) {
+  return guarded([&]() -> fsim_status {
+    if (!path || !out) return missing("Catalog path or output is NULL");
+    Json catalog;
+    if (const auto result = core::load_catalog(std::filesystem::u8path(path), catalog); !result) {
+      return finish(result);
+    }
+    return give_text(catalog, out);
+  });
+}
+
 void fsim_string_free(char* text) { delete[] text; }
 
 fsim_status fsim_world_reset(fsim_world* world, uint64_t seed, const double* poses, size_t count,

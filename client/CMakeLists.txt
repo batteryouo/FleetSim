@@ -89,6 +89,7 @@ add_library(fleetsim_core STATIC
   src/recording_formats.cpp
   src/transport.cpp
   src/world.cpp
+  src/yaml.cpp
 )
 target_include_directories(fleetsim_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(fleetsim_core SYSTEM PUBLIC "${nlohmann_json_SOURCE_DIR}/..")
@@ -227,6 +228,8 @@ set(test_noise "${CMAKE_CURRENT_SOURCE_DIR}/../spec/noise/a100.yaml")
 add_test(NAME abi_units COMMAND fleetsim_abi_test "${source_ward}")
 add_test(NAME abi_c99 COMMAND fleetsim_c_test "${test_ward}" "${test_spec}" "${test_noise}"
   "${CMAKE_CURRENT_BINARY_DIR}/c-recordings")
+add_test(NAME abi_cpp_catalog COMMAND fleetsim_cpp_test catalog
+  "${CMAKE_CURRENT_SOURCE_DIR}/../spec/obstacles/catalog.yaml")
 add_test(NAME abi_cpp_example COMMAND fleetsim_cpp_test example "${test_ward}" "${test_spec}" "${test_noise}")
 add_test(NAME abi_two_worlds COMMAND fleetsim_cpp_test threads "${test_ward}" "${test_spec}" "${test_noise}")
 add_test(NAME map_c99 COMMAND fleetsim_map_c_test "${source_ward}" "${ward_id}" ${ward_point_count}

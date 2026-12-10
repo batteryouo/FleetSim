@@ -103,6 +103,7 @@ def _declare(lib):
     "fsim_world_configure": (S, [H, C.c_char_p, Z]),
     "fsim_config_from_files": (S, [C.c_char_p, C.c_char_p, C.c_char_p, P(C.c_char_p), Z, P(H)]),
     "fsim_config_merge": (S, [C.c_char_p, C.c_char_p, P(H)]),
+    "fsim_config_load_catalog": (S, [C.c_char_p, P(H)]),
     "fsim_string_free": (None, [H]),
     "fsim_world_reset": (S, [H, C.c_uint64, doubles, Z, P(ResetOptions), P(H)]),
     "fsim_world_step": (S, [H, doubles, Z, P(Command), Z, P(H)]),

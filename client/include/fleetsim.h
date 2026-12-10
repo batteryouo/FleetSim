@@ -83,6 +83,8 @@ FSIM_API fsim_status fsim_config_from_files(const char* map_path, const char* ro
                                            size_t robot_count, char** config_json_out);
 FSIM_API fsim_status fsim_config_merge(const char* config_json, const char* patch_json,
                                       char** config_json_out);
+/* The movable entries of an obstacle catalog YAML as a JSON object, for obstacles.catalog. */
+FSIM_API fsim_status fsim_config_load_catalog(const char* catalog_path, char** catalog_json_out);
 FSIM_API void fsim_string_free(char* text); /* Accepts NULL. */
 
 typedef struct {

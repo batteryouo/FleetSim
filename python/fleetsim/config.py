@@ -34,6 +34,12 @@ class Config:
     check(lib.fsim_config_from_files(text(map_path), text(robot_spec_path), text(noise_path), array, len(ids),
                                      C.byref(output)))
     return cls(take_string(output))
+  @staticmethod
+  def load_catalog(path: str | os.PathLike) -> dict:
+    """The movable entries of an obstacle catalog YAML, keyed by ID, for the `obstacles` option's `catalog`."""
+    output = C.c_void_p()
+    check(lib.fsim_config_load_catalog(text(path), C.byref(output)))
+    return json.loads(take_string(output))
   def merge(self, patch: Mapping | str) -> "Config":
     """Replaces each top-level key with the value from `patch` and returns this configuration."""
     output = C.c_void_p()

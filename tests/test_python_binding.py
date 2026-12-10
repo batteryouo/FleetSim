@@ -19,6 +19,7 @@ import psutil
 
 from assets.doors import DoorCompiler
 from env import protocol
+from env.obstacles import load_catalog as env_catalog
 from env.recording import load_episode
 from env.world import find_godot, load_json
 
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERATED = ROOT / "sim" / "generated"
 SPEC = GENERATED / "robots" / "a100.json"
 A100_NOISE = ROOT / "spec" / "noise" / "a100.yaml"
+CATALOG = ROOT / "spec" / "obstacles" / "catalog.yaml"
 LIBRARY = Path(os.environ.get("FLEETSIM_LIBRARY", ROOT / "build" / "client" /
                               ("fleetsim.dll" if os.name == "nt" else "libfleetsim.so.0.1")))
 if not LIBRARY.is_file():
@@ -95,6 +97,21 @@ class LibraryTests(unittest.TestCase):
       fleetsim.Config(5)
     with self.assertRaises(TypeError):
       fleetsim.Config.from_files(GENERATED / "test_room.json", SPEC, None, "r")
+  def test_catalog_matches_the_env_loader(self):
+    catalog = fleetsim.Config.load_catalog(CATALOG)
+    self.assertEqual(json.dumps(catalog), json.dumps(env_catalog(CATALOG)))
+    self.assertNotIn("handrail", catalog)
+    with self.assertRaises(fleetsim.Error) as caught:
+      fleetsim.Config.load_catalog(ROOT / "missing.yaml")
+    self.assertEqual(caught.exception.name, "io")
+    with tempfile.TemporaryDirectory() as folder:
+      duplicate = Path(folder) / "catalog.yaml"
+      duplicate.write_text("version: 1\nentries:\n- {id: a, kind: static}\n- {id: a, kind: static}\n",
+                           encoding="utf-8")
+      with self.assertRaises(fleetsim.Error) as caught:
+        fleetsim.Config.load_catalog(duplicate)
+    self.assertEqual(caught.exception.name, "invalid_argument")
+    self.assertIn("Duplicate catalog id: a", caught.exception.message)
   def test_maps_copy_their_values_and_raise_key_errors(self):
     path = GENERATED / "synthetic_ward.json"
     ward = load_json(path)
@@ -138,6 +155,13 @@ class WorldTests(unittest.TestCase):
     world = fleetsim.World.launch(godot=self.godot)
     self.addCleanup(world.close)
     return world
+  def test_loaded_catalog_places_obstacles(self):
+    world = self.launch()
+    config = fleetsim.Config.from_files(GENERATED / "synthetic_ward.json", SPEC, None, ["r"])
+    world.configure(config.merge({"obstacles": dict(catalog=fleetsim.Config.load_catalog(CATALOG), observe=True,
+                                                    placements=[dict(type="iv_pole", count=1, regions=["spawn"])])}))
+    observation = world.reset(3, [(1, 0, 0)])
+    self.assertEqual([obstacle.type for obstacle in observation.obstacles.values()], ["iv_pole"])
   def ward_with_motion(self) -> Path:
     ward = load_json(GENERATED / "synthetic_ward.json")
     door = next(a for a in ward["annotations"] if a["id"] == DOOR)

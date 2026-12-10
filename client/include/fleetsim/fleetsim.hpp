@@ -77,6 +77,15 @@ public:
     return Config(text);
   }
 
+  // The movable entries of an obstacle catalog YAML as JSON text, for the `obstacles.catalog` option.
+  static std::string load_catalog(const std::filesystem::path& catalog) {
+    const auto path = catalog.u8string();
+    char* text = nullptr;
+    detail::check(fsim_config_load_catalog(path.c_str(), &text));
+    const std::unique_ptr<char, decltype(&fsim_string_free)> guard(text, fsim_string_free);
+    return text;
+  }
+
   Config& merge(std::string_view patch) {
     const std::string edit(patch);
     char* text = nullptr;

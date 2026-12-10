@@ -212,12 +212,21 @@ fsim_status fsim_config_from_files(const char* map_path, const char* robot_spec_
                                    char** config_json_out);
 fsim_status fsim_config_merge(const char* config_json, const char* patch_json,
                               char** config_json_out);                 /* replaces top-level keys */
+fsim_status fsim_config_load_catalog(const char* catalog_path, char** catalog_json_out);
 void fsim_string_free(char* text);
 ```
 
 `fsim_config_merge` replaces each top-level key of the configuration with the
 value from the patch, so a caller can add `pedestrians` or change `physics_dt`
 with a short JSON literal.
+
+`fsim_config_load_catalog` reads an obstacle catalog YAML such as
+`spec/obstacles/catalog.yaml` and returns its movable entries as the JSON object
+that `obstacles.catalog` expects, keyed by catalog ID with `parts` and
+`lidar_transparent`. Static entries are skipped. It checks `version: 1`, unique
+IDs and the entry kinds; the World checks part geometry at configure. Placements
+belong to the caller's scene, so the caller adds `placements` and merges the
+whole `obstacles` value.
 
 Reason: the configuration is large, nested and changes with the protocol.
 Mirroring it in C structs would duplicate the schema in every version. Configure
@@ -498,7 +507,8 @@ world.step(actions, observation);                              // reuses the obs
 fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
 ```
 
-- Handles are RAII and move-only. `Config` holds JSON text and offers `merge`.
+- Handles are RAII and move-only. `Config` holds JSON text and offers `merge`;
+  `Config::load_catalog(path)` returns the catalog as JSON text.
 - Errors throw `fleetsim::Error` carrying the `fsim_status` code and message.
 - `Map::load(path)` and `world.map()` return a `Map` with `id()`, `version()`,
   `annotation_count(kind)`, `annotation(kind, index)`, `find(id)`,
@@ -538,7 +548,8 @@ with fleetsim.World.launch() as world:
   replaced by a close error.
 - **Config**: `Config.from_files(map, spec, noise, robots)` with `noise=None` for
   no noise, `Config(dict_or_json_text)`, `merge(dict_or_json_text)` with the C ABI
-  merge rule, and `text` and `to_dict()` for inspection.
+  merge rule, `Config.load_catalog(path)`, which returns the catalog as a dict,
+  and `text` and `to_dict()` for inspection.
 - **Poses and actions**: a sequence in configured robot order, an array of shape
   `(n, 3)` or `(n, 2)`, or a dict keyed by robot ID. A reset dict covers every
   robot. A step dict may leave out terminated robots, as in `env/`.

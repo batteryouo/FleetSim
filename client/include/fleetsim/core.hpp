@@ -125,6 +125,9 @@ struct LaunchOptions {
 
 Result config_from_files(const std::filesystem::path& map, const std::filesystem::path& robot_spec,
                          const std::filesystem::path& noise, Json& config);
+// The movable entries of an obstacle catalog YAML, keyed by ID, for the configure option `obstacles.catalog`.
+// Static entries are skipped. Part geometry is checked by the World at configure.
+Result load_catalog(const std::filesystem::path& path, Json& catalog);
 
 enum class AnnotationKind { point = 1, door, zone, other };
 

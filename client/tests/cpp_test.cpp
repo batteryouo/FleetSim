@@ -43,7 +43,27 @@ std::vector<double> episode(const std::filesystem::path& map, const std::filesys
 }
 }  // namespace
 
+// Usage: fleetsim_cpp_test catalog CATALOG_YAML
+//        fleetsim_cpp_test example|threads MAP SPEC NOISE
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string_view(argv[1]) == "catalog") {
+    try {
+      const auto catalog = fleetsim::Config::load_catalog(argv[2]);
+      if (catalog.find("\"iv_pole\":{\"parts\":") == std::string::npos ||
+          catalog.find("handrail") != std::string::npos) {
+        throw std::runtime_error("Unexpected catalog: " + catalog);
+      }
+      fleetsim::Config::load_catalog("missing-catalog-for-cpp-case.yaml");
+      throw std::runtime_error("A missing catalog was accepted");
+    } catch (const fleetsim::Error& error) {
+      if (error.code() == FSIM_IO) return 0;
+      std::cerr << error.what() << '\n';
+      return 1;
+    } catch (const std::exception& error) {
+      std::cerr << error.what() << '\n';
+      return 1;
+    }
+  }
   if (!std::getenv("GODOT_BIN") || !*std::getenv("GODOT_BIN")) {
     std::cout << "Set GODOT_BIN to run the C++ World test\n";
     return 77;

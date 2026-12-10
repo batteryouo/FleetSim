@@ -221,7 +221,7 @@ yaml-cpp 0.8.0 and Ryu 2.0.
 libzmq is static, with CURVE, drafts, tests and tools disabled. MinGW also
 disables libzmq's Unix-domain IPC detection. The World endpoint uses TCP.
 msgpack-cxx is header-only without Boost. JSON objects retain their input key order.
-yaml-cpp is static and loads noise YAML. Ryu provides the shortest round-trip
+yaml-cpp is static and loads noise and obstacle catalog YAML. Ryu provides the shortest round-trip
 decimal digits for the Python-compatible incident index.
 
 Run the Windows build and unit tests from the checkout root. Put MinGW and
