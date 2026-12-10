@@ -2,6 +2,7 @@
 import ctypes as C
 import json
 import math
+import os
 import weakref
 from collections.abc import Mapping
 
@@ -81,13 +82,15 @@ class World:
     self._closed = False
   @classmethod
   def launch(cls, godot: str | None = None, sim: str | None = None, bind: str | None = None,
-             startup_timeout: float = 60.0, request_timeout: float = 60.0, stop_timeout: float = 10.0) -> "World":
+             startup_timeout: float = 60.0, request_timeout: float = 60.0, stop_timeout: float = 10.0,
+             log: str | os.PathLike | None = None) -> "World":
     """Starts a local World. Godot comes from `godot`, then GODOT_BIN, then PATH; the project from `sim`,
-    then FLEETSIM_SIM_DIR, then the checkout the library was built from."""
+    then FLEETSIM_SIM_DIR, then the checkout the library was built from. The World's output goes to `log`,
+    which is kept, or to a temporary file removed with the World."""
     options = LaunchOptions(C.sizeof(LaunchOptions), text(godot), text(sim), text(bind),
                             _milliseconds(startup_timeout, "startup_timeout"),
                             _milliseconds(request_timeout, "request_timeout"),
-                            _milliseconds(stop_timeout, "stop_timeout"))
+                            _milliseconds(stop_timeout, "stop_timeout"), text(log))
     handle = C.c_void_p()
     check(lib.fsim_world_launch(C.byref(options), C.byref(handle)))
     return cls(handle.value)

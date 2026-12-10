@@ -119,6 +119,8 @@ struct LaunchOptions {
   std::chrono::milliseconds startup_timeout{60000};
   std::chrono::milliseconds request_timeout{60000};
   std::chrono::milliseconds stop_timeout{10000};
+  // The World's standard output and error, kept after the World is gone. Empty: a temporary file.
+  std::filesystem::path log;
 };
 
 Result config_from_files(const std::filesystem::path& map, const std::filesystem::path& robot_spec,

@@ -33,7 +33,7 @@ class Error(RuntimeError):
 class LaunchOptions(C.Structure):
   _fields_ = [("struct_size", C.c_uint32), ("godot_path", C.c_char_p), ("sim_path", C.c_char_p),
               ("bind", C.c_char_p), ("startup_timeout_ms", C.c_uint32), ("request_timeout_ms", C.c_uint32),
-              ("stop_timeout_ms", C.c_uint32)]
+              ("stop_timeout_ms", C.c_uint32), ("log_path", C.c_char_p)]
 
 class ResetOptions(C.Structure):
   _fields_ = [("struct_size", C.c_uint32), ("doors_json", C.c_char_p), ("obstacles_json", C.c_char_p)]

@@ -151,6 +151,10 @@ class MapV1Tests(unittest.TestCase):
         bad["doors"][0]["room"] = "missing"
       with self.assertRaises(ValueError):
         self.compile(bad)
+    roomless = self.plain()
+    roomless["doors"][0]["room"] = None
+    doors = [a for a in self.compile(roomless)["annotations"] if a["kind"] == "door"]
+    self.assertEqual([door["room"] for door in doors], [None])
   def test_loader_annotations_acceptance_and_rejection(self):
     data = self.compile(self.plain())
     data["primitives"][0]["estimated"] = True
@@ -160,6 +164,10 @@ class MapV1Tests(unittest.TestCase):
     )
     valid = Path(self.temp.name) / "valid.json"
     valid.write_text(json.dumps(data))
+    roomless = copy.deepcopy(data)
+    next(a for a in roomless["annotations"] if a["kind"] == "door")["room"] = None
+    valid_roomless = Path(self.temp.name) / "valid_roomless.json"
+    valid_roomless.write_text(json.dumps(roomless))
     paths = []
     invalid = []
     for value in [None, 0, 1, "true", [], {}]:
@@ -177,7 +185,8 @@ class MapV1Tests(unittest.TestCase):
             wrong.extend([[0, 1], [1, -1]])
         elif isinstance(value, str):
           wrong = (
-            [None, 7, "", "bad/id"] if key in ["id", "room", "kind"] else [None, 7, ""]
+            [None, 7, "", "bad/id"] if key in ["id", "kind"] else
+            [7, "", "bad/id"] if key == "room" else [None, 7, ""]
           )
         else:
           wrong = [None, "1", True, 1e999] + ([0, -1] if key == "width" else [])
@@ -221,6 +230,7 @@ func _initialize():
     godot = os.environ["GODOT_BIN"]
     for script_path, args in [
       (str(script), [str(valid)]),
+      (str(script), [str(valid_roomless)]),
       ("res://tests/height_contract_test.gd", ["--manifest", str(manifest)]),
     ]:
       result = subprocess.run(

@@ -11,9 +11,10 @@ from fleetsim._library import (ANNOTATION_ALL, ANNOTATION_DOOR, ANNOTATION_POINT
 class Annotation:
   """A map annotation in REP-103 metres and radians; `data` is the whole annotation as a dict.
 
-  Fields that do not apply to the kind are None. Points have `label`, `center` and `nav_point`; doors have `room`,
-  `center`, `yaw`, `width`, `nav_point` and `has_motion`, which is false for doors that are always open; zones have
-  `label`, `center`, `size` and `yaw`. A kind that this version does not know has only `id`, `kind` and `data`.
+  Fields that do not apply to the kind are None. Points have `label`, `center` and `nav_point`; doors have `room` (None
+  for a door that belongs to no room), `center`, `yaw`, `width`, `nav_point` and `has_motion`, which is false for
+  doors that are always open; zones have `label`, `center`, `size` and `yaw`. A kind that this version does not
+  know has only `id`, `kind` and `data`.
   """
   id: str
   kind: str

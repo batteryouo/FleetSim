@@ -1,6 +1,7 @@
 #include "handles.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -44,11 +45,16 @@ fsim_status missing(const char* text) noexcept { return fail(FSIM_NULL_ARGUMENT,
 fsim_status invalid(const char* text) noexcept { return fail(FSIM_INVALID_ARGUMENT, text); }
 fsim_status disconnected() noexcept { return fail(FSIM_IO, "The transport is closed"); }
 
-template <typename T>
-bool size_ok(const T* value) noexcept {
+uint32_t struct_size(const void* value) noexcept {
   uint32_t size;
   std::memcpy(&size, value, sizeof(size));
-  return size >= sizeof(T);
+  return size;
+}
+
+// minimum is the first released size; trailing fields added later are read only when covered.
+template <typename T>
+bool size_ok(const T* value, size_t minimum = sizeof(T)) noexcept {
+  return struct_size(value) >= minimum;
 }
 
 bool json_object(std::string_view text, Json& json) {
@@ -225,7 +231,8 @@ const char* fsim_last_error(void) {
 fsim_status fsim_world_launch(const fsim_launch_options* options, fsim_world** out) {
   return guarded([&]() -> fsim_status {
     if (!out) return missing("World output is NULL");
-    if (options && !size_ok(options)) return invalid("Launch options struct_size is too small");
+    constexpr size_t log_offset = offsetof(fsim_launch_options, log_path);
+    if (options && !size_ok(options, log_offset)) return invalid("Launch options struct_size is too small");
     core::LaunchOptions config;
     if (options) {
       if (options->godot_path) config.godot = std::filesystem::u8path(options->godot_path);
@@ -234,6 +241,9 @@ fsim_status fsim_world_launch(const fsim_launch_options* options, fsim_world** o
       config.startup_timeout = timeout(options->startup_timeout_ms);
       config.request_timeout = timeout(options->request_timeout_ms);
       config.stop_timeout = timeout(options->stop_timeout_ms, 10000);
+      if (struct_size(options) >= log_offset + sizeof(options->log_path) && options->log_path) {
+        config.log = std::filesystem::u8path(options->log_path);
+      }
     }
     auto handle = std::make_unique<fsim_world>();
     if (auto result = core::World::launch(config, handle->value); !result) return finish(result);

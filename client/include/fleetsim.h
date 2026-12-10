@@ -65,6 +65,7 @@ typedef struct {
   uint32_t startup_timeout_ms;    /* 0: 60000 */
   uint32_t request_timeout_ms;    /* 0: 60000 */
   uint32_t stop_timeout_ms;       /* 0: 10000 */
+  const char* log_path;           /* NULL: a temporary file removed with the World handle */
 } fsim_launch_options;
 
 /* Launch and connect return an owned handle on success. Options may be NULL. */
@@ -187,7 +188,7 @@ typedef struct {
   const char* id;
   int32_t kind;
   const char* label;              /* Points and zones; NULL otherwise. */
-  const char* room;               /* Doors; NULL otherwise. */
+  const char* room;               /* Doors with a room; NULL otherwise. */
   double center[2];               /* The point of a point; the center of a door or zone. */
   double size[2];                 /* Zones; 0 otherwise. */
   double yaw;                     /* Doors and zones; 0 otherwise. */

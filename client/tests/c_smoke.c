@@ -9,6 +9,18 @@
 } while (0)
 #define OK(call) CHECK((call) == FSIM_OK)
 
+#define LOG_PATH "c_smoke_world.log"
+
+static int log_mentions_godot(void) {
+  char text[4096] = {0};
+  FILE* file = fopen(LOG_PATH, "rb");
+  size_t size;
+  if (!file) return 0;
+  size = fread(text, 1, sizeof(text) - 1, file);
+  fclose(file);
+  return size > 0 && strstr(text, "Godot") != NULL;
+}
+
 int main(int argc, char** argv) {
   const char* ids[] = {"r"};
   const double pose[] = {6.0, 0.8, 1.5707963267948966};
@@ -21,6 +33,9 @@ int main(int argc, char** argv) {
   const fsim_reset_options reset = {sizeof(reset), "{\"north1_door\":\"closed\"}",
     "{\"crate_0\":[9,-0.3,0]}"};
   fsim_command command = {sizeof(command), FSIM_TARGET_DOOR, "north1_door", FSIM_DOOR_OPEN, NULL};
+  const fsim_launch_options logged = {sizeof(logged), NULL, NULL, NULL, 0, 0, 0, LOG_PATH};
+  const fsim_launch_options unwritable = {sizeof(unwritable), NULL, NULL, NULL, 0, 0, 0,
+    "no-such-directory-for-c-smoke/world.log"};
   fsim_world* world = NULL;
   fsim_recorder* recorder = NULL;
   fsim_observation* obs = NULL;
@@ -39,7 +54,9 @@ int main(int argc, char** argv) {
     return 77;
   }
   if (argc != 5) return 2;
-  OK(fsim_world_launch(NULL, &world));
+  CHECK(fsim_world_launch(&unwritable, &world) == FSIM_IO && !world);
+  remove(LOG_PATH);
+  OK(fsim_world_launch(&logged, &world));
   OK(fsim_config_from_files(argv[1], argv[2], argv[3], ids, 1, &original));
   OK(fsim_config_merge(original, patch, &config));
   OK(fsim_recorder_open(argv[4], NULL, &recorder));
@@ -84,6 +101,7 @@ int main(int argc, char** argv) {
   CHECK(fsim_world_close(world) == FSIM_IO);
   fsim_world_free(world);
   world = NULL;
+  CHECK(log_mentions_godot());
   OK(fsim_observation_robot(obs, 0, &robot));
   CHECK(!robot.active && robot.terminated_this_step && strcmp(robot.id, "r") == 0 && robot.scan.ranges);
   result = 0;

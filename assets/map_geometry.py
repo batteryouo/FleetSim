@@ -118,8 +118,8 @@ def expand(spec):
   if len(ids) != len(set(ids)):
     raise ValueError("Duplicate primitive or annotation id")
   points = {a["id"] for a in annotations if a["kind"] == "point"}
-  if any(a["room"] not in points for a in annotations if a["kind"] == "door"):
-    raise ValueError("Door room must reference a point annotation")
+  if any(a["room"] is not None and a["room"] not in points for a in annotations if a["kind"] == "door"):
+    raise ValueError("Door room must be null or reference a point annotation")
   if not primitives and not spec.get("obstacles"):
     raise ValueError("Map requires at least one primitive")
   return primitives, annotations

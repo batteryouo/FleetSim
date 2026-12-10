@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
       OK(fsim_map_find(map, view.id, &found));
       CHECK(view.kind == kinds[k] && found.kind == kinds[k] && found.json == view.json && view.json);
       CHECK((view.label != NULL) == (kinds[k] != FSIM_ANNOTATION_DOOR));
-      CHECK((view.room != NULL) == (kinds[k] == FSIM_ANNOTATION_DOOR));
+      CHECK(view.room == NULL || kinds[k] == FSIM_ANNOTATION_DOOR);
       CHECK(view.has_nav_point == (kinds[k] != FSIM_ANNOTATION_ZONE));
       CHECK(kinds[k] != FSIM_ANNOTATION_DOOR || view.width > 0.0);
       CHECK(kinds[k] != FSIM_ANNOTATION_ZONE || (view.size[0] > 0.0 && view.size[1] > 0.0));

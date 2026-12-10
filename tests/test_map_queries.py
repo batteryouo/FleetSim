@@ -103,6 +103,7 @@ class MapQueryTests(unittest.TestCase):
       leaves=[dict(hinge=[5.42, 2.0], width=1.16, closed_yaw=0.0, swing=1)]))
     version1 = load_json(WARD)
     version1["version"] = 1
+    find(version1["annotations"], "utility_door")["room"] = None
     text = load_json(WARD)
     find(text["annotations"], "nurse_station")["label"] = NON_ASCII_LABEL
     unknown = load_json(WARD)
@@ -189,6 +190,7 @@ class MapQueryTests(unittest.TestCase):
     self.assertFalse(any(door.has_motion for door in by_name["synthetic_ward"].doors.values()))
     self.assertIn("motion", by_name["motion"].doors[DOOR].data)
     self.assertEqual(by_name["version1"].version, 1)
+    self.assertEqual([door.id for door in by_name["version1"].doors.values() if door.room is None], ["utility_door"])
     self.assertEqual(by_name["non_ascii"].points["nurse_station"].label, NON_ASCII_LABEL)
     self.assertEqual(by_name["test_room"].annotations, ())
     unknown = by_name["unknown"]
@@ -257,6 +259,10 @@ class MalformedMapTests(unittest.TestCase):
                   "annotations[0]: id is missing")
     self.rejected(self.edited(lambda data: annotation(data, "utility_door").pop("width")),
                   "(utility_door): width is missing")
+    self.rejected(self.edited(lambda data: annotation(data, "utility_door").pop("room")),
+                  "(utility_door): room is missing")
+    self.rejected(self.edited(lambda data: annotation(data, "utility_door").update(room=7)),
+                  "(utility_door): room must be a string or null")
     self.rejected(self.edited(lambda data: annotation(data, "spawn").update(size=[2])),
                   "(spawn): size must be two finite numbers")
     self.rejected(self.edited(lambda data: annotation(data, "nurse_station").update(label="nurse\0station")),

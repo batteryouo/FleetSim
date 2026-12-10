@@ -163,7 +163,7 @@ WorldProcess::~WorldProcess() {
   stop(0ms);
   std::error_code error;
   fs::remove(endpoint_file_, error);
-  fs::remove(log_file_, error);
+  if (!keep_log_) fs::remove(log_file_, error);
   fs::remove(directory_, error);
 }
 
@@ -184,7 +184,11 @@ Result WorldProcess::start(const LaunchOptions& options, std::string& endpoint) 
     sim = fs::absolute(sim);
     directory_ = make_directory();
     endpoint_file_ = directory_ / "endpoint";
-    log_file_ = directory_ / "world.log";
+    keep_log_ = !options.log.empty();
+    log_file_ = keep_log_ ? fs::absolute(options.log) : directory_ / "world.log";
+    if (keep_log_ && !std::ofstream(log_file_, std::ios::trunc)) {
+      return {Status::io, "Cannot write the World log " + log_file_.u8string()};
+    }
     const std::vector<fs::path> args = {executable, "--headless", "--path", sim, "--script",
       "res://transport/server.gd", "--", "--bind", fs::u8path(options.bind),
       "--endpoint-file", endpoint_file_, "--accept-timeout", seconds(options.startup_timeout)};
@@ -224,7 +228,7 @@ Result WorldProcess::spawn(const fs::path& executable, const std::vector<fs::pat
   }
   SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
   const Handle log{CreateFileW(log_file_.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-    &inheritable, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
+    &inheritable, keep_log_ ? CREATE_ALWAYS : CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
   if (log.value == INVALID_HANDLE_VALUE) {
     return windows_error(GetLastError());
   }
@@ -301,7 +305,7 @@ Result WorldProcess::spawn(const fs::path& executable, const std::vector<fs::pat
   code = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
   if (code == 0) {
     code = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log_file_.c_str(),
-      O_WRONLY | O_CREAT | O_EXCL, 0600);
+      keep_log_ ? O_WRONLY | O_CREAT | O_TRUNC : O_WRONLY | O_CREAT | O_EXCL, keep_log_ ? 0644 : 0600);
   }
   if (code == 0) {
     code = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);

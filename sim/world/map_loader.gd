@@ -94,7 +94,7 @@ func _valid_map(data: Variant) -> bool:
     if annotation["kind"] == "point":
       rooms[annotation["id"]] = true
   for annotation in data["annotations"]:
-    if annotation["kind"] == "door" and not rooms.has(annotation["room"]):
+    if annotation["kind"] == "door" and annotation["room"] != null and not rooms.has(annotation["room"]):
       return false
   return true
 
@@ -116,7 +116,11 @@ func _valid_annotation(value: Variant) -> bool:
         if not _valid_motion(value.motion):
           return false
         keys.append("motion")
-      if not value.get("room") is String or _id_pattern.search(value["room"]) == null or not _vector2_array(value.get("center")) or not _vector2_array(value.get("nav_point")):
+      # A door that belongs to no room, such as a corridor door, has a null room.
+      var room: Variant = value.get("room")
+      if not value.has("room") or (room != null and (not room is String or _id_pattern.search(room) == null)):
+        return false
+      if not _vector2_array(value.get("center")) or not _vector2_array(value.get("nav_point")):
         return false
       if not _finite_number(value.get("width")) or value["width"] <= 0 or not _finite_number(value.get("yaw")):
         return false

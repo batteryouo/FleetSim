@@ -39,8 +39,10 @@ The compiler preserves the flag without inserting a default, and the world loade
 rejects non-boolean values. It is metadata and does not alter physics or sensing.
 
 An explicit source door has `id`, `room`, `wall`, `offset`, `width`, and
-`nav_point`. The owning `room` must name a point annotation. `offset` is a signed
-distance along the wall's local x axis from its center; `width` is positive.
+`nav_point`. The owning `room` must name a point annotation, or be null for a
+door that belongs to no room, such as a corridor or cross-ward door; compiled
+door annotations keep the same value. `offset` is a signed distance along the
+wall's local x axis from its center; `width` is positive.
 Doors cut through the entire wall thickness and height. Moving leaves are optional.
 For walls whose long dimension is local y, author the doorway wall with
 length along local x and rotate its yaw accordingly.

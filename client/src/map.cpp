@@ -68,7 +68,11 @@ Annotation annotation(const Json& item, std::string where) {
     result.nav_point = pair(item, "nav_point", where);
   } else if (kind == "door") {
     result.kind = AnnotationKind::door;
-    result.room = c_string(item, "room", where);
+    // A door that belongs to no room, such as a corridor door, has a null room.
+    if (const auto& room = field(item, "room", where); !room.is_null()) {
+      if (!room.is_string()) malformed(where, "room must be a string or null");
+      result.room = c_string(item, "room", where);
+    }
     result.center = pair(item, "center", where);
     result.width = number(item, "width", where);
     result.yaw = number(item, "yaw", where);

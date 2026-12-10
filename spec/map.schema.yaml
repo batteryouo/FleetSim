@@ -208,7 +208,10 @@ $defs:
       id:
         $ref: '#/$defs/identifier'
       room:
-        $ref: '#/$defs/identifier'
+        description: The owning room point, or null for a door that belongs to no room.
+        anyOf:
+        - $ref: '#/$defs/identifier'
+        - type: 'null'
       wall:
         $ref: '#/$defs/identifier'
       offset: *id004

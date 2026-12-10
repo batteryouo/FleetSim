@@ -29,6 +29,7 @@ private:
   std::filesystem::path directory_;
   std::filesystem::path endpoint_file_;
   std::filesystem::path log_file_;
+  bool keep_log_ = false;
 };
 
 }  // namespace fleetsim::core

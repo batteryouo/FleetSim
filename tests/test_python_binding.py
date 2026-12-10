@@ -284,6 +284,14 @@ class WorldTests(unittest.TestCase):
       world.map()
     self.assertEqual(caught.exception.name, "io")
     self.assertTrue(first.doors[DOOR].has_motion)
+  def test_world_log_is_kept_at_the_requested_path(self):
+    log = self.folder / "world.log"
+    with fleetsim.World.launch(godot=self.godot, log=log):
+      pass
+    self.assertIn("Godot", log.read_text(encoding="utf-8", errors="replace"))
+    with self.assertRaises(fleetsim.Error) as caught:
+      fleetsim.World.launch(godot=self.godot, log=self.folder / "missing" / "world.log")
+    self.assertEqual(caught.exception.name, "io")
   def test_recording_continues_after_the_recorder_object_is_collected(self):
     world = self.launch()
     recorder = fleetsim.Recorder(self.folder / "episodes")

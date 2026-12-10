@@ -1,6 +1,7 @@
 #include "abi/handles.hpp"
 
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -64,7 +65,7 @@ void test_plain() {
     "pedestrian ID bounds");
 }
 
-void test_structs_and_arguments() {
+void test_structs_and_arguments(const char* self) {
   fsim_world* world = nullptr;
   fsim_observation* output = nullptr;
   fsim_recorder* recorder = nullptr;
@@ -86,8 +87,23 @@ void test_structs_and_arguments() {
   check(fsim_world_launch(reinterpret_cast<const fsim_launch_options*>(&short_launch),
     &world) == FSIM_INVALID_ARGUMENT && !world, "truncated launch options");
   struct LongLaunch { fsim_launch_options base; uint64_t extension; };
-  LongLaunch extra{{sizeof(LongLaunch), "missing-godot-for-abi-case", nullptr, nullptr, 1, 1, 1}, 13};
+  LongLaunch extra{{sizeof(LongLaunch), "missing-godot-for-abi-case", nullptr, nullptr, 1, 1, 1, nullptr}, 13};
   check(fsim_world_launch(&extra.base, &world) == FSIM_PROCESS && extra.extension == 13, "larger launch options");
+  // The first released layout, followed by an unwritable log path the library must not read. The test binary
+  // stands in for Godot: it passes the executable check, then exits at once on the World arguments.
+  struct LegacyLaunch {
+    uint32_t size;
+    const char* godot;
+    const char* sim;
+    const char* bind;
+    uint32_t startup, request, stop;
+  };
+  struct TrappedLaunch { LegacyLaunch base; const char* trap; };
+  static_assert(sizeof(LegacyLaunch) == offsetof(fsim_launch_options, log_path), "legacy launch layout");
+  const TrappedLaunch legacy{{sizeof(LegacyLaunch), self, nullptr, nullptr, 10000, 1, 1},
+    "missing-directory-for-abi-case/world.log"};
+  check(fsim_world_launch(reinterpret_cast<const fsim_launch_options*>(&legacy.base), &world) == FSIM_PROCESS &&
+    !world && std::strstr(fsim_last_error(), "exited before"), "legacy launch options");
   check(fsim_world_connect("tcp://127.0.0.1:1", 1, &world) == FSIM_OK, "connect without server traffic");
   const std::unique_ptr<fsim_world, decltype(&fsim_world_free)> guard(world, fsim_world_free);
   check(fsim_world_reset(world, 1, zero, 1, nullptr, &output) == FSIM_INVALID_ARGUMENT && !output,
@@ -310,7 +326,7 @@ int main(int argc, char** argv) {
   if (argc != 2) return 2;
   try {
     test_plain();
-    test_structs_and_arguments();
+    test_structs_and_arguments(argv[0]);
     test_maps(argv[1]);
     test_errors();
     return 0;

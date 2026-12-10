@@ -169,6 +169,7 @@ typedef struct {
   uint32_t startup_timeout_ms;    /* 0: 60000 */
   uint32_t request_timeout_ms;    /* 0: 60000 */
   uint32_t stop_timeout_ms;       /* 0: 10000 */
+  const char* log_path;           /* NULL: a temporary file removed with the World handle */
 } fsim_launch_options;
 
 fsim_status fsim_world_launch(const fsim_launch_options* options, fsim_world** world_out);  /* options may be NULL */
@@ -181,6 +182,11 @@ void        fsim_world_free(fsim_world* world);
   the current recorded episode. It returns the first recording failure, if any.
   Later calls on the handle return `FSIM_IO`.
 - `fsim_world_free` closes the handle if needed, ignores errors and releases it.
+- A launched World writes its standard output and error to `log_path`, which
+  is created or truncated and kept after the handle is freed. Without it the
+  output goes to a temporary file that is removed with the handle. A file that
+  cannot be written makes the launch fail with `FSIM_IO`. Use the log to check
+  for World-side errors that the protocol does not report.
 - A request timeout closes the connection, as in the Python client. The handle
   then returns `FSIM_IO` until it is freed.
 
@@ -358,7 +364,7 @@ typedef struct {
   const char* id;
   int32_t kind;
   const char* label;              /* points and zones; NULL otherwise */
-  const char* room;               /* doors; NULL otherwise */
+  const char* room;               /* doors with a room; NULL otherwise */
   double center[2];               /* the point of a point; the center of a door or zone */
   double size[2];                 /* zones; 0 otherwise */
   double yaw;                     /* doors and zones; 0 otherwise */
@@ -526,8 +532,8 @@ with fleetsim.World.launch() as world:
 - **Library lookup**: `FLEETSIM_LIBRARY` names the shared library file if set;
   otherwise the package loads the library bundled next to it.
 - **World**: `World.launch(godot=None, sim=None, bind=None, startup_timeout=60.0,
-  request_timeout=60.0, stop_timeout=10.0)` and `World.connect(endpoint,
-  request_timeout=60.0)` take seconds, as `env/` does. `close()` is explicit or
+  request_timeout=60.0, stop_timeout=10.0, log=None)` and `World.connect(endpoint,
+  request_timeout=60.0)` take seconds, as `env/` does; `log` is the `log_path`. `close()` is explicit or
   runs at the end of a `with` block; an exception raised in the block is never
   replaced by a close error.
 - **Config**: `Config.from_files(map, spec, noise, robots)` with `noise=None` for
@@ -565,7 +571,8 @@ with fleetsim.World.launch() as world:
   annotation has `id`, `kind` (`"point"`, `"door"`, `"zone"` or the unknown kind's
   name), `label`, `room`, `center`, `size`, `yaw`, `width`, `nav_point` (`None`
   for zones), `has_motion` and `data`, the whole annotation as a dict; fields that
-  do not apply to the kind are `None`. A primitive has `id`, `center`, `size`,
+  do not apply to the kind are `None`, and so is `room` for a door that belongs to
+  no room. A primitive has `id`, `center`, `size`,
   `yaw`, `z_min`, `z_max`, `kind`, `lidar_transparent` and `data`. All values are
   copied, so a `Map` holds no native handle after it is built.
 - **Errors**: a status other than `FSIM_OK` raises `fleetsim.Error`, a
