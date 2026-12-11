@@ -93,10 +93,15 @@ and time. Each event is `{kind, step, time, robot, detail}`:
 
 | Kind | Source | `detail` |
 |---|---|---|
-| `collision` | each World collision event; `time` is the contact time | `with`, `other` |
+| `collision` | each complete World collision event; `time` is the contact time | `with`, `other` |
 | `termination` | the step whose reply first marks a robot terminated | empty |
 | `door_blocked` / `door_unblocked` | rising / falling edge of a door's `blocked` flag | `door` |
 | `mark` | `EpisodeRecorder.mark(label, robot=None, **data)` on the latest frame | `label`, `data` |
+
+A complete collision event has `type: "collision"`, string `robot`, `with` and
+`other`, and a numeric `time`. Other events, including kinds added to the
+protocol later, are kept unchanged in their frame's `events` but are not
+indexed. The viewer derives its markers by the same rule.
 
 With `keep="incidents"` an episode is deleted when it ends unless it has a
 `collision`, `termination`, `door_blocked` or `mark` event.

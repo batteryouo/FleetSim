@@ -151,7 +151,8 @@ class LibraryTests(unittest.TestCase):
     self.assertEqual(caught.exception.name, "io")
     with self.assertRaises(ValueError):
       fleetsim.Map.load(str(path) + "\0.json")
-  def test_events_of_unknown_shape_reach_the_caller(self):
+  def serve_fake_world(self, reset_events: list, step_events: list, recorder=None) -> tuple:
+    """Runs configure, reset, step and close against a scripted World and returns both observations."""
     scan = dict(angle_min=-1.0, angle_max=1.0, angle_increment=1.0, range_min=0.1, range_max=5.0,
                 ranges=struct.pack("<3d", 1.0, 2.0, 3.0))
     def observation(type_, step, events):
@@ -160,10 +161,7 @@ class LibraryTests(unittest.TestCase):
       # MessagePack str with bytes that are not UTF-8, which Python cannot pack directly.
       return msgpack.packb(reply).replace(msgpack.packb("NOT_UTF8"), b"\xa1\xff")
     replies = {"configure": msgpack.packb(dict(protocol=5, type="configure", robots=["r"])),
-               "reset": observation("reset", 0, [dict(type="alarm", zone="ward", time=0.0),
-                                                 dict(type="collision", robot=7, other="w", time="late",
-                                                      note="NOT_UTF8")]),
-               "step": observation("step", 1, [dict(robot="r")]),
+               "reset": observation("reset", 0, reset_events), "step": observation("step", 1, step_events),
                "close": msgpack.packb(dict(protocol=5, type="close"))}
     def serve(socket):
       for _ in replies:
@@ -172,21 +170,54 @@ class LibraryTests(unittest.TestCase):
       socket.setsockopt(zmq.RCVTIMEO, 5000)
       served = pool.submit(serve, socket)
       world = fleetsim.World.connect(f"tcp://127.0.0.1:{socket.bind_to_random_port('tcp://127.0.0.1')}", 5.0)
+      if recorder is not None:
+        world.attach_recorder(recorder)
       world.configure(fleetsim.Config.from_files(GENERATED / "test_room.json", SPEC, None, ["r"]))
       first = world.reset(4, [(0, 0, 0)])
       second = world.step([(0, 0)])
       world.close()
       served.result()
+    return first, second
+  def test_events_of_unknown_shape_reach_the_caller(self):
+    replaced, nul = chr(0xfffd), "w" + chr(0) + "x"
+    first, second = self.serve_fake_world(
+      [dict(type="alarm", zone="ward", time=0.0), dict(type="collision", robot=7, other="w", time="late",
+                                                        note="NOT_UTF8")],
+      [dict(robot="r"), dict(type="NOT_UTF8", robot="r", other=nul, time=True), {"with": None, "time": 3}])
     alarm, collision = first.events
     self.assertEqual((alarm.type, alarm.robot, alarm.with_, alarm.other, alarm.time), ("alarm", None, None, None, 0.0))
     self.assertEqual(alarm.data, dict(type="alarm", zone="ward", time=0.0))
     self.assertEqual((collision.type, collision.robot, collision.with_, collision.other),
                      ("collision", None, None, "w"))
     self.assertTrue(math.isnan(collision.time))
-    self.assertEqual((collision.data["robot"], collision.data["note"]), (7, "�"))
-    (partial,) = second.events
+    self.assertEqual((collision.data["robot"], collision.data["note"]), (7, replaced))
+    partial, invalid, scalar = second.events
     self.assertEqual((partial.type, partial.robot, partial.data, second.step), (None, "r", dict(robot="r"), 1))
     self.assertTrue(math.isnan(partial.time))
+    # A field that is present equals the same field of `data`; a string with NUL is absent.
+    self.assertEqual((invalid.type, invalid.robot, invalid.other), (replaced, "r", None))
+    self.assertEqual((invalid.data["type"], invalid.data["other"]), (replaced, nul))
+    self.assertTrue(math.isnan(invalid.time))
+    self.assertEqual((scalar.type, scalar.with_, scalar.time, scalar.data),
+                     (None, None, 3.0, {"with": None, "time": 3}))
+  def test_recording_indexes_only_complete_collisions(self):
+    complete = dict(type="collision", robot="r", time=0.15, other="w")
+    complete["with"] = "map"
+    reset_events = [dict(type="alarm", zone="ward", time=0.0)]
+    step_events = [dict(type="collision", robot="r", other="w", time=0.1), complete, dict(robot="r", time=0.1)]
+    with tempfile.TemporaryDirectory() as folder:
+      recorder = fleetsim.Recorder(folder)
+      first, second = self.serve_fake_world(reset_events, step_events, recorder)
+      self.assertIsNone(recorder.error)
+      self.assertEqual(second.step, 1)
+      episode = Path(folder) / "episodes" / "000001.msgpack"
+      index = json.loads(episode.with_suffix(".json").read_text(encoding="utf-8"))
+      self.assertEqual([(event["kind"], event["robot"], event["detail"]) for event in index["events"]],
+                       [("collision", "r", {"with": "map", "other": "w"})])
+      episode.with_suffix(".json").unlink()
+      loaded = load_episode(episode)
+    self.assertEqual([frame["events"] for frame in loaded.frames], [reset_events, step_events])
+    self.assertEqual(loaded.index, index)
 
 class WorldTests(unittest.TestCase):
   def setUp(self):

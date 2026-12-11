@@ -367,9 +367,11 @@ void        fsim_observation_free(fsim_observation* observation);
 - Doors, obstacles and pedestrians keep the protocol's order. Obstacles are
   present only on the reset observation, as in the protocol.
 - Every event yields a view, including kinds this version does not know. A
-  string field that the event lacks, or that is not a string, is `NULL`, and a
-  missing or non-numeric `time` is NaN; `json` always holds the whole event.
-  Building the views cannot fail after the World has advanced.
+  string field that the event lacks, that is not a string, or that contains a
+  NUL character is `NULL`, and a missing or non-numeric `time` is NaN. `json`
+  always holds the whole event. Invalid UTF-8 in an event reads as U+FFFD in
+  both the fields and `json`, so a field that is present equals the same field
+  of `json`. Building the views cannot fail after the World has advanced.
 - Contiguous arrays let Python and C++ wrap the data without copying.
 
 ### Map queries
@@ -479,7 +481,8 @@ void        fsim_recorder_free(fsim_recorder* recorder);
 - A recording failure does not fail the World call. The reset or step returns
   `FSIM_OK` with its observation, because the World has already advanced. The
   recorder stops recording and keeps the first failure, which
-  `fsim_recorder_status`, `fsim_recorder_close` and `fsim_world_close` return.
+  `fsim_recorder_status`, `fsim_recorder_close` and `fsim_world_close` return:
+  `FSIM_IO` for a file error and `FSIM_INTERNAL` for any other.
   A mark on a failed recorder returns that failure.
 - `fsim_recorder_close` ends the current episode and writes its index. Recording
   resumes at the next reset if the recorder is still attached and has not

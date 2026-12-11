@@ -95,6 +95,12 @@ class ReplayViewerTests(unittest.TestCase):
       [(e["kind"], e["step"], e["robot"]) for e in self.episode.index["events"]])
     self.assertIn("mark", [e["kind"] for e in scene["events"]])
     self.assertIn("collision", [e["kind"] for e in scene["events"]])
+    frames = [dict(frame) for frame in self.episode.frames]
+    frames[1]["events"] = [dict(type="alarm", zone="ward", time=0.1), dict(type="collision", robot="r0", time=0.1),
+                           dict(robot=7, other=None)]
+    unknown = self.path.with_name("unknown-events.msgpack")
+    unknown.write_bytes(b"".join(protocol.encode(item) for item in [self.episode.header, *frames]))
+    self.assertEqual(self.check(0, unknown)["events"], scene["events"])
   def test_obstacle_part_transforms_and_legacy_episode(self):
     start = {"r": [-4, -2, 0]}
     scene = layout(annotations=[zone("park", 2, 2, 3, 3)])

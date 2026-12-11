@@ -45,6 +45,13 @@ def frame_from_reply(reply: dict, include_scans: bool = False) -> dict:
   frame["events"] = reply["events"]
   return frame
 
+def _collision(event) -> bool:
+  # Only complete collision events are indexed; other events stay in their frame unchanged.
+  time = event.get("time") if isinstance(event, dict) else None
+  return (isinstance(event, dict) and event.get("type") == "collision"
+          and all(isinstance(event.get(key), str) for key in ("robot", "with", "other"))
+          and isinstance(time, (int, float)) and not isinstance(time, bool))
+
 class _Indexer:
   def __init__(self, header: dict):
     self.header = header
@@ -58,7 +65,7 @@ class _Indexer:
     if self.last is None:
       self.pedestrians = len(frame.get("pedestrians", {}))
     self.last = frame
-    for event in frame["events"]:
+    for event in filter(_collision, frame["events"]):
       self.events.append({"kind": "collision", "step": step, "time": event["time"], "robot": event["robot"],
         "detail": {"with": event["with"], "other": event["other"]}})
     for robot_id, robot in frame["robots"].items():

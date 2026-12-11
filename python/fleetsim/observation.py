@@ -74,8 +74,8 @@ class Robot:
 
 @dataclass(frozen=True)
 class Event:
-  """A World event; `data` is the whole event as a dict, including fields added later. Fields that the event
-  lacks are None, and a missing time is NaN."""
+  """A World event; `data` is the whole event as a dict, including fields added later. A field that the event
+  lacks, that is not a string or that contains NUL is None, and a missing time is NaN."""
   type: str | None
   robot: str | None
   with_: str | None

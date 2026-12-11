@@ -74,10 +74,13 @@ std::chrono::milliseconds timeout(uint32_t value, uint32_t fallback = 60000) {
   return std::chrono::milliseconds(value ? value : fallback);
 }
 
+// A C string cannot carry a NUL, so such a field is absent rather than cut short.
 std::optional<std::string> event_text(const Json& event, const char* key) {
   const auto value = event.find(key);
   if (value == event.end() || !value->is_string()) return std::nullopt;
-  return value->get<std::string>();
+  const auto& text = value->get_ref<const std::string&>();
+  if (text.find('\0') != std::string::npos) return std::nullopt;
+  return text;
 }
 
 // Runs after the World has advanced, so an event of a kind this version does not know must not fail here.
@@ -85,8 +88,10 @@ void build_views(ObservationSlot& slot) {
   const auto& value = slot.value;
   slot.events.resize(value.events.size());
   for (size_t i = 0; i < value.events.size(); ++i) {
-    const auto& event = value.events[i];
     auto& copy = slot.events[i];
+    // Fields come from the same text as json, so invalid UTF-8 reads as U+FFFD in both.
+    copy.json = value.events[i].dump(-1, ' ', false, Json::error_handler_t::replace);
+    const auto event = Json::parse(copy.json);
     copy.type = event_text(event, "type");
     copy.robot = event_text(event, "robot");
     copy.with = event_text(event, "with");
@@ -94,7 +99,6 @@ void build_views(ObservationSlot& slot) {
     const auto time = event.find("time");
     copy.time = time != event.end() && time->is_number() ? time->get<double>() :
       std::numeric_limits<double>::quiet_NaN();
-    copy.json = event.dump(-1, ' ', false, Json::error_handler_t::replace);
   }
   const size_t count = value.pedestrians ? value.pedestrians->size() : 0;
   slot.poses.resize(count * 3);

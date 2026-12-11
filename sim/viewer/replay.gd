@@ -223,6 +223,15 @@ func build_tracks() -> void:
 func derive_events() -> void:
   events = derive_incidents(frames)
 
+## Only complete collision events become markers; other events stay in their frame unchanged.
+static func _collision(event: Variant) -> bool:
+  if not event is Dictionary or not event.get("type") is String or event["type"] != "collision":
+    return false
+  for key in ["robot", "with", "other"]:
+    if not event.get(key) is String:
+      return false
+  return typeof(event.get("time")) in [TYPE_INT, TYPE_FLOAT]
+
 ## Mirrors the incident index of env/recording.py so truncated episodes still get markers. Frames
 ## list only doors whose state changed, which preserves blocked edges.
 static func derive_incidents(frames: Array) -> Array:
@@ -235,7 +244,8 @@ static func derive_incidents(frames: Array) -> Array:
     var step: int = frame["step"]
     var time: float = frame["time"]
     for event in frame["events"]:
-      add.call("collision", step, event["time"], event["robot"], "%s %s" % [event["with"], event["other"]])
+      if _collision(event):
+        add.call("collision", step, event["time"], event["robot"], "%s %s" % [event["with"], event["other"]])
     for id in frame["robots"]:
       if frame["robots"][id]["terminated"] and not ended.has(id):
         ended[id] = true

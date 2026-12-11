@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -87,6 +88,13 @@ bool incident(const Json& value) {
   return kind == "collision" || kind == "termination" || kind == "door_blocked" || kind == "mark";
 }
 
+// Only complete collision events are indexed; other events stay in their frame unchanged.
+bool collision(const Json& event) {
+  const auto text = [&](const char* key) { return event.contains(key) && event.at(key).is_string(); };
+  return event.is_object() && event.value("type", Json()) == "collision" && text("robot") && text("with") &&
+    text("other") && event.contains("time") && event.at("time").is_number();
+}
+
 bool same_door(const Json& a, const Json& b) {
   if (a.size() != b.size()) return false;
   for (auto item = a.begin(); item != a.end(); ++item) {
@@ -107,9 +115,10 @@ public:
     }
     step_ = frame.at("step");
     time_ = frame.at("time");
-    for (const auto& collision : frame.at("events")) {
-      event(events_, "collision", step_, collision.at("time"), collision.at("robot"),
-        {{"with", collision.at("with")}, {"other", collision.at("other")}});
+    for (const auto& item : frame.at("events")) {
+      if (!collision(item)) continue;
+      event(events_, "collision", step_, item.at("time"), item.at("robot"),
+        {{"with", item.at("with")}, {"other", item.at("other")}});
     }
     const auto& robots = frame.at("robots");
     for (auto robot = robots.begin(); robot != robots.end(); ++robot) {
@@ -240,14 +249,25 @@ struct EpisodeRecorder::Impl {
     output.close();
   }
 
-  const Result& failure(const std::system_error& error) {
+  // Recording runs after the World has advanced, so every exception becomes the recorder's failure.
+  const Result& failure(std::exception_ptr error) {
     file.exceptions(std::ios::goodbit);
     if (file.is_open()) file.close();
     file.clear();
     pending = nullptr;
     indexer.reset();
     config.clear();
-    if (first_failure) first_failure = {Status::io, error.what()};
+    if (first_failure) {
+      try {
+        std::rethrow_exception(error);
+      } catch (const std::system_error& caught) {
+        first_failure = {Status::io, caught.what()};
+      } catch (const std::exception& caught) {
+        first_failure = {Status::internal, caught.what()};
+      } catch (...) {
+        first_failure = {Status::internal, "Unexpected recording failure"};
+      }
+    }
     return first_failure;
   }
 };
@@ -323,8 +343,8 @@ Result EpisodeRecorder::configure(const Json& request, const Json& noise) {
     impl_->config = id;
     impl_->scans = impl_->options.include_scans || !noise.is_null();
     return {};
-  } catch (const std::system_error& error) {
-    return impl_->failure(error);
+  } catch (...) {
+    return impl_->failure(std::current_exception());
   }
 }
 
@@ -342,8 +362,8 @@ Result EpisodeRecorder::observe(const Json& request, const Json& reply, bool res
     }
     impl_->add(std::move(frame));
     return {};
-  } catch (const std::system_error& error) {
-    return impl_->failure(error);
+  } catch (...) {
+    return impl_->failure(std::current_exception());
   }
 }
 
@@ -367,8 +387,8 @@ Result EpisodeRecorder::close() {
   try {
     impl_->finish();
     return {};
-  } catch (const std::system_error& error) {
-    return impl_->failure(error);
+  } catch (...) {
+    return impl_->failure(std::current_exception());
   }
 }
 }  // namespace fleetsim::core
