@@ -366,6 +366,10 @@ void        fsim_observation_free(fsim_observation* observation);
   omits robots terminated before the request.
 - Doors, obstacles and pedestrians keep the protocol's order. Obstacles are
   present only on the reset observation, as in the protocol.
+- Every event yields a view, including kinds this version does not know. A
+  string field that the event lacks, or that is not a string, is `NULL`, and a
+  missing or non-numeric `time` is NaN; `json` always holds the whole event.
+  Building the views cannot fail after the World has advanced.
 - Contiguous arrays let Python and C++ wrap the data without copying.
 
 ### Map queries
@@ -514,11 +518,18 @@ world.configure(fleetsim::Config::from_files(map, spec, noise, {"r0", "r1"}));
 auto observation = world.reset(7, {{1, 0, 0}, {2, 4, 1.5}});
 std::vector<fleetsim::Action> actions{{0.5, 0.1}, {0.3, -0.2}};
 world.step(actions, observation);                              // reuses the observation
+world.step(actions, observation, {fleetsim::Command::open_door("north1_door")});
 fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
 ```
 
 - Handles are RAII and move-only. `Config` holds JSON text and offers `merge`;
   `Config::load_catalog(path)` returns the catalog as JSON text.
+- `fleetsim::Command` owns its target ID and parameters. `Command::open_door(id)`
+  and `Command::close_door(id)` build door commands; the constructor
+  `Command(target_kind, target_id, command, params_json)` covers later kinds.
+  An ID or parameter text containing NUL is rejected before the library call.
+- Event accessors `type()`, `robot()`, `with()` and `other()` return
+  `std::optional<std::string_view>`, empty for a field the event lacks.
 - Errors throw `fleetsim::Error` carrying the `fsim_status` code and message.
 - `Map::load(path)` and `world.map()` return a `Map` with `id()`, `version()`,
   `annotation_count(kind)`, `annotation(kind, index)`, `find(id)`,
@@ -577,8 +588,9 @@ with fleetsim.World.launch() as world:
   `terminated_this_step`, `pose`, `velocity`, `scan` and `sensed` (`None`
   without noise, otherwise `scan`, `pose` and `velocity`). Each event has
   `type`, `robot`, `with_`, `other`, `time` and `data`, the whole event as a
-  dict. `pedestrians` has `ids`, `poses` `(n, 3)`, `velocities` `(n, 2)` and
-  `legs` `(n, 2, 2)`, and is empty when pedestrians are not observed. Door states
+  dict; a field the event lacks is `None` and a missing time is NaN.
+  `pedestrians` has `ids`, `poses` `(n, 3)`, `velocities` `(n, 2)` and `legs`
+  `(n, 2, 2)`, and is empty when pedestrians are not observed. Door states
   are the strings `"closed"`, `"opening"`, `"open"` and `"closing"`. Poses and
   velocities are tuples of floats; scan ranges are arrays.
 - **Recording**: `Recorder(directory, keep="all", include_scans=False)`,

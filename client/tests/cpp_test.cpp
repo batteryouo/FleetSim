@@ -13,10 +13,27 @@ std::vector<double> episode(const std::filesystem::path& map, const std::filesys
   world.configure(fleetsim::Config::from_files(map, spec, noise, {"r0", "r1"}));
   auto observation = world.reset(7, {{1, 0, 0}, {2, 4, 1.5}});
   std::vector<fleetsim::Action> actions{{0.5, 0.1}, {0.3, -0.2}};
-  world.step(actions, observation);
+  const auto rejected = [&](const fleetsim::Command& command) {
+    try {
+      world.step(actions, observation, {command});
+    } catch (const fleetsim::Error& error) {
+      return error.code() == FSIM_INVALID_ARGUMENT && observation.step() == 0;
+    }
+    return false;
+  };
+  if (!rejected(fleetsim::Command::open_door(std::string("north1_door\0x", 13))) ||
+      !rejected(fleetsim::Command(FSIM_TARGET_DOOR + 100, "north1_door", FSIM_DOOR_OPEN)) ||
+      !rejected(fleetsim::Command(FSIM_TARGET_DOOR, "north1_door", FSIM_DOOR_OPEN, "{\"x\":1}"))) {
+    throw std::runtime_error("A malformed command was accepted");
+  }
+  world.step(actions, observation, {fleetsim::Command::open_door("north1_door")});
   fleetsim::Span<const double> ranges = observation.robot(0).scan().ranges();
   if (ranges.size() != 400 || observation.step() != 1 || !observation.robot(0).has_sensed()) {
     throw std::runtime_error("Unexpected example observation");
+  }
+  if (observation.door_count() != 1 || observation.door(0).id() != "north1_door" ||
+      observation.door(0).state() != FSIM_DOOR_OPENING) {
+    throw std::runtime_error("The door did not start opening");
   }
   std::vector<double> output;
   for (unsigned i = 0; i < 25; ++i) {

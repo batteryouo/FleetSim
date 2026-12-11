@@ -19,7 +19,8 @@ struct fsim_map {
 
 struct ObservationSlot {
   struct Event {
-    std::string type, robot, with, other, json;
+    std::optional<std::string> type, robot, with, other;
+    std::string json;
     double time;
   };
 

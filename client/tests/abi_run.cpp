@@ -87,10 +87,10 @@ void step(World& world, Observation& observation, const Json& operation) {
   } else {
     for (auto it = doors.begin(); it != doors.end(); ++it) pairs.emplace_back(it.key(), it.value());
   }
-  std::vector<fsim_command> commands;
+  std::vector<fleetsim::Command> commands;
   for (const auto& pair : pairs) {
     const auto command = pair.second == "open" ? FSIM_DOOR_OPEN : pair.second == "close" ? FSIM_DOOR_CLOSE : 0;
-    commands.push_back({sizeof(fsim_command), FSIM_TARGET_DOOR, pair.first.c_str(), command, nullptr});
+    commands.emplace_back(FSIM_TARGET_DOOR, pair.first, command);
   }
   world.step(vectors<2>(operation.at("actions"), "Expected two action values per configured robot"),
     observation, commands);

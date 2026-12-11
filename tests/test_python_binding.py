@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -14,8 +15,10 @@ import weakref
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
+import msgpack
 import numpy as np
 import psutil
+import zmq
 
 from assets.doors import DoorCompiler
 from env import protocol
@@ -148,6 +151,42 @@ class LibraryTests(unittest.TestCase):
     self.assertEqual(caught.exception.name, "io")
     with self.assertRaises(ValueError):
       fleetsim.Map.load(str(path) + "\0.json")
+  def test_events_of_unknown_shape_reach_the_caller(self):
+    scan = dict(angle_min=-1.0, angle_max=1.0, angle_increment=1.0, range_min=0.1, range_max=5.0,
+                ranges=struct.pack("<3d", 1.0, 2.0, 3.0))
+    def observation(type_, step, events):
+      robot = dict(pose=[0.0, 0.0, 0.0], velocity=[0.0, 0.0], terminated=False, scan=scan)
+      reply = dict(protocol=5, type=type_, seed=4, step=step, time=step * 0.1, robots={"r": robot}, events=events)
+      # MessagePack str with bytes that are not UTF-8, which Python cannot pack directly.
+      return msgpack.packb(reply).replace(msgpack.packb("NOT_UTF8"), b"\xa1\xff")
+    replies = {"configure": msgpack.packb(dict(protocol=5, type="configure", robots=["r"])),
+               "reset": observation("reset", 0, [dict(type="alarm", zone="ward", time=0.0),
+                                                 dict(type="collision", robot=7, other="w", time="late",
+                                                      note="NOT_UTF8")]),
+               "step": observation("step", 1, [dict(robot="r")]),
+               "close": msgpack.packb(dict(protocol=5, type="close"))}
+    def serve(socket):
+      for _ in replies:
+        socket.send(replies[msgpack.unpackb(socket.recv(), raw=False)["type"]])
+    with zmq.Context() as context, context.socket(zmq.REP) as socket, ThreadPoolExecutor() as pool:
+      socket.setsockopt(zmq.RCVTIMEO, 5000)
+      served = pool.submit(serve, socket)
+      world = fleetsim.World.connect(f"tcp://127.0.0.1:{socket.bind_to_random_port('tcp://127.0.0.1')}", 5.0)
+      world.configure(fleetsim.Config.from_files(GENERATED / "test_room.json", SPEC, None, ["r"]))
+      first = world.reset(4, [(0, 0, 0)])
+      second = world.step([(0, 0)])
+      world.close()
+      served.result()
+    alarm, collision = first.events
+    self.assertEqual((alarm.type, alarm.robot, alarm.with_, alarm.other, alarm.time), ("alarm", None, None, None, 0.0))
+    self.assertEqual(alarm.data, dict(type="alarm", zone="ward", time=0.0))
+    self.assertEqual((collision.type, collision.robot, collision.with_, collision.other),
+                     ("collision", None, None, "w"))
+    self.assertTrue(math.isnan(collision.time))
+    self.assertEqual((collision.data["robot"], collision.data["note"]), (7, "�"))
+    (partial,) = second.events
+    self.assertEqual((partial.type, partial.robot, partial.data, second.step), (None, "r", dict(robot="r"), 1))
+    self.assertTrue(math.isnan(partial.time))
 
 class WorldTests(unittest.TestCase):
   def setUp(self):

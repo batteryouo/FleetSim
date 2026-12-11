@@ -130,6 +130,8 @@ typedef struct {
   double sensed_velocity[2];
 } fsim_robot_view;
 
+/* A string field that the event lacks or that is not a string is NULL; a missing time is NaN.
+   json always holds the whole event. */
 typedef struct {
   uint32_t struct_size;
   const char* type;

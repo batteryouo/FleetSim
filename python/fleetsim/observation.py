@@ -74,11 +74,12 @@ class Robot:
 
 @dataclass(frozen=True)
 class Event:
-  """A World event; `data` is the whole event as a dict, including fields added later."""
-  type: str
-  robot: str
-  with_: str
-  other: str
+  """A World event; `data` is the whole event as a dict, including fields added later. Fields that the event
+  lacks are None, and a missing time is NaN."""
+  type: str | None
+  robot: str | None
+  with_: str | None
+  other: str | None
   time: float
   data: dict
 
@@ -105,6 +106,8 @@ class Pedestrians:
 
 def _text(value: bytes | None) -> str:
   return (value or b"").decode("utf-8")
+def _optional_text(value: bytes | None) -> str | None:
+  return None if value is None else value.decode("utf-8")
 
 class Observation:
   """The World state after a reset or step. `time` is in seconds."""
@@ -137,7 +140,8 @@ class Observation:
   def _event(self, index: int) -> Event:
     view = _view(EventView)
     check(lib.fsim_observation_event(self._handle, index, C.byref(view)))
-    return Event(_text(view.type), _text(view.robot), _text(view.with_), _text(view.other), view.time,
+    return Event(_optional_text(view.type), _optional_text(view.robot), _optional_text(view.with_),
+                 _optional_text(view.other), view.time,
                  json.loads(_text(view.json)))
   def _door(self, index: int) -> tuple:
     view = _view(DoorView)

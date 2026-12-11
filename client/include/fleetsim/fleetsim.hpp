@@ -58,6 +58,28 @@ private:
 using Action = std::array<double, 2>;
 using Pose = std::array<double, 3>;
 
+// A command for one World entity, applied at the start of a step.
+class Command {
+public:
+  Command(int32_t target_kind, std::string target_id, int32_t command,
+          std::optional<std::string> params_json = std::nullopt)
+      : target_kind_(target_kind), target_id_(std::move(target_id)), command_(command),
+        params_json_(std::move(params_json)) {}
+  static Command open_door(std::string id) { return Command(FSIM_TARGET_DOOR, std::move(id), FSIM_DOOR_OPEN); }
+  static Command close_door(std::string id) { return Command(FSIM_TARGET_DOOR, std::move(id), FSIM_DOOR_CLOSE); }
+
+  int32_t target_kind() const noexcept { return target_kind_; }
+  const std::string& target_id() const noexcept { return target_id_; }
+  int32_t command() const noexcept { return command_; }
+  const std::optional<std::string>& params_json() const noexcept { return params_json_; }
+
+private:
+  int32_t target_kind_;
+  std::string target_id_;
+  int32_t command_;
+  std::optional<std::string> params_json_;
+};
+
 class Config {
 public:
   explicit Config(std::string text) : text_(std::move(text)) {}
@@ -138,12 +160,13 @@ private:
   fsim_robot_view value_;
 };
 
+// Fields that an event lacks are empty optionals, and a missing time is NaN; json() holds the whole event.
 class Event {
 public:
-  std::string_view type() const noexcept { return value_.type; }
-  std::string_view robot() const noexcept { return value_.robot; }
-  std::string_view with() const noexcept { return value_.with; }
-  std::string_view other() const noexcept { return value_.other; }
+  std::optional<std::string_view> type() const noexcept { return detail::optional_text(value_.type); }
+  std::optional<std::string_view> robot() const noexcept { return detail::optional_text(value_.robot); }
+  std::optional<std::string_view> with() const noexcept { return detail::optional_text(value_.with); }
+  std::optional<std::string_view> other() const noexcept { return detail::optional_text(value_.other); }
   double time() const noexcept { return value_.time; }
   std::string_view json() const noexcept { return value_.json; }
 
@@ -394,11 +417,21 @@ public:
     if (!obs.value_) obs.value_.reset(output);
   }
 
-  void step(const std::vector<Action>& actions, Observation& obs,
-            const std::vector<fsim_command>& commands = {}) {
+  void step(const std::vector<Action>& actions, Observation& obs, const std::vector<Command>& commands = {}) {
+    std::vector<fsim_command> raw;
+    raw.reserve(commands.size());
+    for (const auto& command : commands) {
+      detail::check_id(command.target_id());
+      const auto& params = command.params_json();
+      if (params && params->find('\0') != std::string::npos) {
+        throw Error(FSIM_INVALID_ARGUMENT, "Command parameters must not contain NUL characters");
+      }
+      raw.push_back({sizeof(fsim_command), command.target_kind(), command.target_id().c_str(), command.command(),
+        params ? params->c_str() : nullptr});
+    }
     auto* output = obs.value_.get();
     detail::check(fsim_world_step(value_.get(), flatten(actions), actions.size(),
-      commands.data(), commands.size(), &output));
+      raw.empty() ? nullptr : raw.data(), raw.size(), &output));
     if (!obs.value_) obs.value_.reset(output);
   }
 

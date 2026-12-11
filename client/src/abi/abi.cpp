@@ -74,18 +74,27 @@ std::chrono::milliseconds timeout(uint32_t value, uint32_t fallback = 60000) {
   return std::chrono::milliseconds(value ? value : fallback);
 }
 
+std::optional<std::string> event_text(const Json& event, const char* key) {
+  const auto value = event.find(key);
+  if (value == event.end() || !value->is_string()) return std::nullopt;
+  return value->get<std::string>();
+}
+
+// Runs after the World has advanced, so an event of a kind this version does not know must not fail here.
 void build_views(ObservationSlot& slot) {
   const auto& value = slot.value;
   slot.events.resize(value.events.size());
   for (size_t i = 0; i < value.events.size(); ++i) {
     const auto& event = value.events[i];
     auto& copy = slot.events[i];
-    copy.type = event.at("type").get_ref<const std::string&>();
-    copy.robot = event.at("robot").get_ref<const std::string&>();
-    copy.with = event.at("with").get_ref<const std::string&>();
-    copy.other = event.at("other").get_ref<const std::string&>();
-    copy.time = event.at("time").get<double>();
-    copy.json = event.dump();
+    copy.type = event_text(event, "type");
+    copy.robot = event_text(event, "robot");
+    copy.with = event_text(event, "with");
+    copy.other = event_text(event, "other");
+    const auto time = event.find("time");
+    copy.time = time != event.end() && time->is_number() ? time->get<double>() :
+      std::numeric_limits<double>::quiet_NaN();
+    copy.json = event.dump(-1, ' ', false, Json::error_handler_t::replace);
   }
   const size_t count = value.pedestrians ? value.pedestrians->size() : 0;
   slot.poses.resize(count * 3);
@@ -425,10 +434,11 @@ fsim_status fsim_observation_event(const fsim_observation* obs, size_t index, fs
   return view_at(obs, index, out, [](const auto& slot, size_t i, auto& view) {
     if (i >= slot.events.size()) return false;
     const auto& event = slot.events[i];
-    view.type = event.type.c_str();
-    view.robot = event.robot.c_str();
-    view.with = event.with.c_str();
-    view.other = event.other.c_str();
+    const auto text = [](const std::optional<std::string>& value) { return value ? value->c_str() : nullptr; };
+    view.type = text(event.type);
+    view.robot = text(event.robot);
+    view.with = text(event.with);
+    view.other = text(event.other);
     view.time = event.time;
     view.json = event.json.c_str();
     return true;
