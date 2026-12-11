@@ -123,7 +123,9 @@ This language migration is separate from the stage 2 analytic lidar option.
 
 ## Client Interface
 
-- The environment is exposed through a C ABI with C++ and Python bindings; see `docs/api.md`. The current Python client is `env/`.
+- The environment is exposed through a C ABI with C++ and Python bindings; see
+  `docs/api.md`. The older Python client `env/` speaks the protocol directly and
+  is the parity reference, not part of the API.
 - The client core handles transport, serialization, lockstep synchronization, sensor noise and recording.
 - Adapters such as Gymnasium or PettingZoo may wrap a binding; they are not the primary interface.
 
@@ -155,7 +157,9 @@ FleetSim/
 │   ├── native/         # Tracked .gdextension descriptor; bin/ is ignored
 │   ├── tests/          # Headless Godot test scripts
 │   └── generated/      # Generated assets; never edit by hand
-├── env/                # Python client (reference for the API bindings)
+├── client/             # C++17 client core, C ABI and C++ binding
+├── python/             # Python binding `fleetsim` and its wheel build
+├── env/                # Older Python client (parity reference for the bindings)
 ├── tools/              # Benchmark tooling; URDF and occupancy-grid converters
 └── tests/
 ```
@@ -178,7 +182,11 @@ Each milestone is complete only when its acceptance test runs headless and passe
 6. **Pedestrians**: seeded pedestrian agents. Test: same seed reproduces identical pedestrian trajectories.
 7. **PettingZoo wrapper (deferred)**. The planned acceptance check is PettingZoo Parallel API compliance.
 8. **Simulation doors**. Test commanded swing and sliding leaves against robot sweeps, lidar, seeded pedestrian routes and blocked motion.
-8. **Visual assets (optional)**: Blender-generated glTF for visualization and camera-based work.
+9. **Movable obstacles**: catalog obstacles placed per episode from seeded
+   streams. Test: the same seed reproduces the placement, placements respect the
+   clearance rules, and placed obstacles block robots, lidar and pedestrian
+   routes.
+10. **Visual assets (optional)**: Blender-generated glTF for visualization and camera-based work.
 
 The World should support saving viewport screenshots in headless mode, so results can be inspected without opening the editor.
 
@@ -244,15 +252,22 @@ and snapshot-based lidar. Same-seed pedestrian replies replay bit-identically
 across processes; optional ground truth is disabled by default.
 Milestone 7 is deferred. Milestone 8 adds compiled map v2 and protocol v4.
 The World owns physical door states and validates motion after each substep.
-Python chooses initial layouts, commands and access policy.
+The caller chooses initial layouts, commands and access policy.
+Milestone 9 adds protocol v5: catalog obstacles are placed in zones at each
+reset from per-ID seeded streams, stay fixed during the episode, and take part
+in collisions, lidar and pedestrian routing.
 
 Doors are plausible, not exact. Swing doors open 90 degrees in the given
 direction; sliding doors move by `slide_offset`. The compiler does not check
 leaves against walls; occasional clipping is accepted.
-The Python client can add seeded lidar range noise, quantization, dropout and
+The client can add seeded lidar range noise, quantization, dropout and
 odometry drift beside the protocol's ground truth. Recordings retain the
-configuration and true scans needed to reconstruct those observations.
-See [Client-side sensor noise](noise.md).
+configuration and true scans needed to reconstruct those observations, and a
+replay viewer steps through recorded episodes and their incidents.
+See [Client-side sensor noise](noise.md) and [Episode recording](recording.md).
+A C++17 client core implements transport, noise, recording and map queries once
+and exposes them through the C ABI and its C++ and Python bindings; see
+[Environment API](api.md) and [Development status](development-status.md).
 Stage 2 and multi-node operation remain outside this implementation.
 
 ## Decisions

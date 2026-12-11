@@ -1,8 +1,9 @@
 # Environment API
 
-Status: design settled, implementation in progress (see Implementation phases).
-The current client is the Python package `env/` described in `docs/protocol.md`.
-The API is versioned 0.x until a consumer project depends on it; see Versioning.
+Status: version 0.1; implementation phases 1 to 5 are done (see Implementation
+phases). The older Python client `env/` described in `docs/protocol.md` remains
+the parity reference and is not part of the API. The API is versioned 0.x until
+a consumer project depends on it; see Versioning.
 
 FleetSim exposes a simulation environment, not a task model. The API lets a
 caller configure a scene, start episodes, command robots, advance time, and

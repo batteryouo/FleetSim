@@ -107,25 +107,41 @@ Games need authoritative servers, prediction, and rollback because players inter
 - Repetitive patient-room rows use parametric `room_rows`; irregular areas use plain walls.
 - Annotations (room IDs, nurse station, elevators) carry a separate reachable `nav_point` for later navigation goals and dispatch tasks.
 
-## Current Status
+## Design Notes from the Milestones
 
-- Milestone 1 is complete: map spec v0, the YAML-to-JSON compiler, the minimal Godot loader (now running on Jolt), headless ray-distance tests, and loader rejection tests.
-- Milestone 2 is complete: robot spec v0 for the A100 (circle footprint radius 0.27 m), its compiler, and batched float64 differential-drive kinematics implemented in C++17 through GDExtension, with a thin GDScript entry point and headless tests. See `docs/robot-spec.md`.
-- Windows x86_64 passed all 89 tests through map v1 and layered plan extraction. Arch Linux x86_64 passed the 37-test M1/M2 suite at commit `6ca0d76`, including native `.so` loading and dynamic dependency checks; subsequent native lidar, map, and extraction changes are not yet validated on Linux. Environment versions and commands are recorded in `docs/native-build.md`. macOS remains unvalidated.
-- Commits are local and not pushed.
-- References are under `tmp/` (robot files under `tmp/references/A100/`); `docs/` and `.gitignore` are tracked; `tmp/` stays ignored.
-- Milestone 3 stage 1 provides the confirmed Jolt 3D snapshot-driven lidar kernel through C++ GDExtension, headless geometry/lifecycle/repeatability tests, and an exported-release benchmark. The 2D runtime is removed; `docs/benchmark-m3.md` preserves the historical comparison and decision rule. `docs/benchmark-native-lidar.md` records the GDScript/C++ comparison. The query kernel returns ground truth. Optional [client-side sensor noise](noise.md) gives policies a noisy observation while rewards and evaluation retain ground truth.
-- Milestone 4 provides the versioned World protocol (`docs/protocol.md`): ZeroMQ and MessagePack, a transport-independent lockstep World runtime with configure/reset/step, separate physics step and control period (10 Hz default, one scan per control step), and same-seed bit-identical replies across processes. The ZMTP peer and MessagePack codec are GDScript, so the World needs no native messaging library. Version 1 serves one client and one robot spec; multi-node operation needs a new protocol version.
-- Milestone 5 provides World-side swept collision checks (C++ conservative advancement along each robot's arc, with a grid broadphase) and protocol version 2. Collisions terminate only the robots involved; terminated robots stay as obstacles.
-- Milestone 6 adds protocol version 3 and a portable C++17 pedestrian core with per-ID SplitMix64 streams, deterministic grid routes, fixed-order ORCA-style avoidance, and swept body-separation guards. Moving leg discs are swept against robots and included in lidar snapshots. Headless tests cover cross-process byte-identical trajectories, goals/pauses, body separation, sensor ranges, high-speed contact, avoidance settings, and request atomicity. Godot navigation/RVO is excluded because its update schedule is outside World lockstep. See `docs/protocol.md` for shape, gait, and avoidance limits.
-- Robot spec v1 keeps the axle as the reference frame and adds an explicit footprint centre; the A100 disc (r 0.27 m) sits 0.068 m ahead of the axle. Map validation uses radius plus centre offset so robots may turn in place.
-- After Milestone 3: the map round is split into (a) map spec v1 on a synthetic map and (b) source-plan extraction using a locally recorded working scale; physical measurement upgrades the scale status rather than unblocking the work. Its scope: walls, room_rows with explicit room IDs and per-room overrides, obstacles with height ranges, annotations with nav_point, spawn regions, scale calibration, obstacle catalog, overlay preview under `tmp/`, and a configuration-space connectivity test using the robot spec radius and body height plus named clearance, with all target nav_points reachable from the start annotation.
+Current status, settled rules and next steps are in
+`docs/development-status.md`. This section keeps only the design reasons that
+came out of the milestones.
 
-- Milestone 7 (PettingZoo) is deferred. Milestone 8 adds commanded doors. Static primitives and navigation annotations remain separate so passability checks remain independent of access policy. A substep freezes leaves for robot sweeps, then guards the next door pose against the resulting bodies. Snapshot fractions suffice for remote sensing. Pedestrian forks share the immutable base grid and use a local overlay for leaves and unavailable thresholds.
-
-Doors are plausible, not exact. Swing doors open 90 degrees in the given
-direction; sliding doors move by `slide_offset`. The compiler does not check
-leaves against walls; occasional clipping is accepted.
+- References are under `tmp/` (robot files under `tmp/references/A100/`), which
+  stays ignored by Git.
+- The lidar query kernel returns ground truth. Optional [client-side sensor
+  noise](noise.md) gives policies a noisy observation while rewards and
+  evaluation retain ground truth.
+- The World's ZMTP peer and MessagePack codec are GDScript, so the World needs
+  no native messaging library. The World logic is transport-independent;
+  multi-node operation needs a new protocol version.
+- Collisions use C++ conservative advancement along each robot's arc with a grid
+  broadphase, so coarse steps cannot skip a contact.
+- Godot navigation/RVO is excluded from pedestrians because its update schedule
+  is outside World lockstep. See `docs/protocol.md` for shape, gait, and
+  avoidance limits.
+- Robot spec v1 keeps the axle as the reference frame and adds an explicit
+  footprint centre; the A100 disc (r 0.27 m) sits 0.068 m ahead of the axle. Map
+  validation uses radius plus centre offset so robots may turn in place.
+- A physical measurement upgrades the recorded plan scale status rather than
+  unblocking source-plan work. Map validation is a configuration-space
+  connectivity test using the robot spec radius and body height plus named
+  clearance, with all target nav_points reachable from the start annotation.
+- Static primitives and navigation annotations remain separate so passability
+  checks remain independent of access policy. A substep freezes door leaves for
+  robot sweeps, then guards the next door pose against the resulting bodies.
+  Snapshot fractions suffice for remote sensing. Pedestrian forks share the
+  immutable base grid and use a local overlay for leaves and unavailable
+  thresholds.
+- Doors are plausible, not exact. Swing doors open 90 degrees in the given
+  direction; sliding doors move by `slide_offset`. The compiler does not check
+  leaves against walls; occasional clipping is accepted.
 
 ## Open Questions
 

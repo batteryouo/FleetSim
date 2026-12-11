@@ -293,7 +293,7 @@ the configuration, episode, and step counter unchanged.
 | --- | --- |
 | `malformed` | The payload is not a decodable MessagePack map. |
 | `protocol_version` | `protocol` is missing or not 5. |
-| `unknown_type` | `type` is not a version 4 request. |
+| `unknown_type` | `type` is not a version 5 request. |
 | `invalid_argument` | A field is missing, unknown, or invalid. |
 | `invalid_state` | `reset` before `configure`, `step` before `reset`, or `step` after every robot terminated. |
 | `step_mismatch` | `step` differs from the World's step index. |
